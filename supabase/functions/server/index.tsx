@@ -4892,15 +4892,13 @@ app.get('/make-server-0abfa7cf/attendance/user/:userId', async (c) => {
 
 // Must match DOCS_MANAGER_EMAILS in src/app/utils/roles.ts.
 const DOCS_MANAGER_EMAILS = [
-  'caoffice.sahaj@gmail.com', // documents desk
-  'brijesh@kapsca.in',        // Brijesh Pitroda
+  'caoffice.sahaj@gmail.com', // Rajesh Panchal, documents desk
 ];
 
-// The documents desk and named people run Docs Manager; admin has full control
-// of the platform.
+// Partners, directors and admin, plus the documents desk, run Docs Manager.
 function canUseDocsManager(actor: any) {
   if (!actor) return false;
-  return String(actor.role || '').toLowerCase() === 'admin'
+  return PRIVILEGED.includes(String(actor.role || '').trim().toLowerCase())
     || DOCS_MANAGER_EMAILS.includes(String(actor.email || '').trim().toLowerCase());
 }
 
