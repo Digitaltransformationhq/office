@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Search, IndianRupee, AlertTriangle, ReceiptText, Undo2, XCircle } from 'lucide-react';
-import { sortTasks } from '../utils/sorting';
+import { sortTasks, sortByText } from '../utils/sorting';
 import { MarkAsBilledModal } from './MarkAsBilledModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useToast } from './Toast';
@@ -15,6 +15,8 @@ interface TaskBillingQueueProps {
   /** Needed to find the invoice behind a billed task, so it can be undone. */
   records: BillingRecord[];
   user?: { id: string; name: string; email: string; role: string };
+  /** Staff who can be made responsible for a task. */
+  users: any[];
   /** Refetch after a bill is raised or removed, so the lists and the revenue
    *  figures both move together. */
   onBilled: () => void;
@@ -34,13 +36,53 @@ const shortDate = (d?: string) =>
  * they answer a different question — how the firm is doing — which is not this
  * desk's to read.
  */
-export function TaskBillingQueue({ tasks, records, user, onBilled }: TaskBillingQueueProps) {
+export function TaskBillingQueue({ tasks, records, user, users, onBilled }: TaskBillingQueueProps) {
   const { showSuccess, showError } = useToast();
   const [search, setSearch] = useState('');
   const [billing, setBilling] = useState<any>(null);
   const [undoing, setUndoing] = useState<{ task: any; record: BillingRecord } | null>(null);
   const [dropping, setDropping] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [reassigning, setReassigning] = useState<string | null>(null);
+
+  // Everyone who does the firm's work and can still sign in, A–Z.
+  const staff = useMemo(
+    () => sortByText(
+      users.filter(u => u.status === 'Active' && ['partner', 'director', 'team-leader', 'team-member'].includes(u.role)),
+      u => u.name,
+    ),
+    [users],
+  );
+
+  /*
+   * Change who is responsible for a task waiting to be billed. Only the
+   * assignee moves: the task stays in this queue, and the previous person is
+   * kept as the one it was reassigned from.
+   */
+  const reassign = async (task: any, staffId: string) => {
+    const next = staff.find(u => u.id === staffId);
+    if (!next || next.id === task.assignedToId) return;
+    setReassigning(task.id);
+    try {
+      const r = await tasksAPI.update(task.id, {
+        assignedTo: next.name,
+        assignedToId: next.id,
+        reassignedFromId: task.assignedToId || null,
+        reassignedFromName: task.assignedTo || null,
+        reassignedAt: new Date().toISOString(),
+      });
+      if (r.success) {
+        showSuccess(`${task.client || task.task} is now with ${next.name}`);
+        onBilled();
+      } else {
+        showError(r.error || 'Failed to change the responsible person');
+      }
+    } catch {
+      showError('Failed to change the responsible person. Please try again.');
+    } finally {
+      setReassigning(null);
+    }
+  };
 
   /*
    * Only an admin can take a bill back.
@@ -176,6 +218,20 @@ export function TaskBillingQueue({ tasks, records, user, onBilled }: TaskBilling
             {awaiting.map(task => (
               <Row key={task.id} task={task} action={
                 <>
+                  <select
+                    value={task.assignedToId || ''}
+                    onChange={e => reassign(task, e.target.value)}
+                    disabled={reassigning === task.id}
+                    aria-label={`Responsible person for ${task.client || task.task}`}
+                    title="Change the responsible person"
+                    className="max-w-[170px] rounded-full border border-[#E7EDF4] bg-white px-3 py-1.5 text-xs font-medium outline-none transition-colors hover:border-[#d5dfea] focus:border-[#1b365d] focus:ring-2 focus:ring-[#1b365d]/15 disabled:opacity-50"
+                    style={{ color: NAVY }}
+                  >
+                    {!staff.some(u => u.id === task.assignedToId) && (
+                      <option value={task.assignedToId || ''}>{task.assignedTo || 'Unassigned'}</option>
+                    )}
+                    {staff.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                  </select>
                   {canUndo && (
                     <button
                       onClick={() => setDropping(task)}

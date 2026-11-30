@@ -194,7 +194,7 @@ export function Billing({ user }: BillingProps) {
       </div>
 
       {tab === 'tasks' ? (
-        <TaskBillingQueue tasks={tasks} records={records} user={user} onBilled={loadData} />
+        <TaskBillingQueue tasks={tasks} records={records} user={user} users={users} onBilled={loadData} />
       ) : tab === 'itr' ? (
         /* Accounts is not given the ITR register itself — see canAccessIncomeTax
            in utils/roles — so the queue lives here, where they already are. */
