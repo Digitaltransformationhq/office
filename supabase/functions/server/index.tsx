@@ -1968,6 +1968,11 @@ app.put('/make-server-0abfa7cf/accounting-control/:id', async (c) => {
       if (body[field] !== undefined) updates[field] = Boolean(body[field]);
     }
     if (body.remarks !== undefined) updates.remarks = String(body.remarks || '').trim();
+    if (body.responsiblePerson !== undefined) {
+      const person = String(body.responsiblePerson || '').trim();
+      if (!person) return c.json({ success: false, error: 'Responsible person cannot be empty' }, 400);
+      updates.responsible_person = person;
+    }
 
     if (body.month !== undefined || body.field !== undefined || body.value !== undefined) {
       const month = String(body.month || '');

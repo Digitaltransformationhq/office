@@ -1051,7 +1051,7 @@ export const accountingAPI = {
     const result = await fetchAPI(`/accounting-control?financialYear=${encodeURIComponent(financialYear)}`);
     return { ...result, data: (result.data || []).map(transformAccountingItem) as AccountingControlItem[] };
   },
-  update: async (id: string, updates: Partial<Pick<AccountingControlItem, 'sales' | 'purchase' | 'bank' | 'suspense' | 'remarks'>>) => {
+  update: async (id: string, updates: Partial<Pick<AccountingControlItem, 'sales' | 'purchase' | 'bank' | 'suspense' | 'remarks' | 'responsiblePerson'>>) => {
     const result = await fetchAPI(`/accounting-control/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(updates),
