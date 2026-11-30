@@ -43,6 +43,7 @@ export function Accounting() {
   const [page, setPage] = useState(1);
   const [saving, setSaving] = useState<Set<string>>(new Set());
   const [remarksDrafts, setRemarksDrafts] = useState<Record<string, string>>({});
+  const [personDrafts, setPersonDrafts] = useState<Record<string, string>>({});
 
   const load = async ({ silent = false }: { silent?: boolean } = {}) => {
     try {
@@ -147,6 +148,35 @@ export function Accounting() {
     }
   };
 
+  /*
+   * The Accounts desk hands clients' books between staff, so the responsible
+   * person is editable: pick a name already in the register or type a new one.
+   * Saved on leaving the field; an empty name puts the old one back.
+   */
+  const savePerson = async (item: AccountingControlItem) => {
+    const draft = personDrafts[item.id];
+    const clearDraft = () => setPersonDrafts(previous => {
+      const next = { ...previous };
+      delete next[item.id];
+      return next;
+    });
+    if (draft === undefined) return;
+    const name = draft.trim();
+    if (!name || name === item.responsiblePerson) { clearDraft(); return; }
+    const key = `${item.id}:person`;
+    markSaving(key, true);
+    try {
+      const response = await accountingAPI.update(item.id, { responsiblePerson: name });
+      if (!response.success || !response.data) throw new Error(response.error || 'Could not change the responsible person.');
+      setItems(previous => previous.map(row => row.id === item.id ? response.data! : row));
+      clearDraft();
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Could not change the responsible person.');
+    } finally {
+      markSaving(key, false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -244,7 +274,19 @@ export function Accounting() {
                     <Cell className="text-center font-semibold" style={{ color: NAVY }}>{item.accountType}</Cell>
                     <Cell>{item.reviewFrequency}</Cell>
                     <Cell className="font-medium" style={{ color: NAVY }}>{item.partyName}</Cell>
-                    <Cell>{item.responsiblePerson}</Cell>
+                    <td className="w-[155px] border-b border-[#F1F4F8] px-1.5 py-1.5">
+                      <input
+                        list="accounting-responsible-people"
+                        value={personDrafts[item.id] ?? item.responsiblePerson}
+                        onChange={event => setPersonDrafts(previous => ({ ...previous, [item.id]: event.target.value }))}
+                        onBlur={() => savePerson(item)}
+                        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                        disabled={saving.has(`${item.id}:person`)}
+                        aria-label={`Responsible person for ${item.partyName}`}
+                        title="Change the responsible person"
+                        className="w-full rounded-md border border-transparent bg-transparent px-2 py-1.5 text-sm text-foreground/75 outline-none transition hover:border-[#E7EDF4] focus:border-[#1b365d] focus:bg-white focus:ring-2 focus:ring-[#1b365d]/10 disabled:opacity-50"
+                      />
+                    </td>
                     {TICK_FIELDS.map(field => {
                       const checked = Boolean(item.monthlyChecks[selectedMonth]?.[field]);
                       return (
@@ -279,6 +321,9 @@ export function Accounting() {
                 ))}
               </tbody>
             </table>
+            <datalist id="accounting-responsible-people">
+              {people.map(name => <option key={name} value={name} />)}
+            </datalist>
           </div>
         )}
 
