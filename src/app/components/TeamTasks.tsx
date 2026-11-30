@@ -3,7 +3,7 @@ import { tasksAPI, usersAPI } from '../services/api';
 import { Users, ArrowRight } from 'lucide-react';
 import { UserManagement } from './UserManagement';
 import { useLiveData } from '../hooks/useLiveData';
-import { isOpenTask } from '../utils/taskStatus';
+import { isOpenTask, TASK_STATUS } from '../utils/taskStatus';
 import { sortByText } from '../utils/sorting';
 import { TeamWorkloadModal } from './TeamWorkloadModal';
 
@@ -85,6 +85,19 @@ export function TeamTasks({ user }: { user?: { id: string; name: string; email: 
   const pendingTasks = tasks.filter(t => isOpenTask(t.status));
   const isHigh = (p: string) => p === 'High' || p === 'Urgent';
 
+  /*
+   * Whose plate a task is on. Once a partner approves the work it goes to
+   * 'Pending for Billing', and the person who did it has nothing left to do —
+   * the invoice is Accounts' job, and every Accounts member is told it is ready
+   * to bill. So it counts towards Accounts' load, not the assignee's; leaving it
+   * with the assignee showed them Heavy on work they had already handed off.
+   */
+  const awaitingBilling = (t: Task) => t.status === TASK_STATUS.pendingForBilling;
+  const tasksFor = (member: { id: string; role?: string }) =>
+    member.role === 'team-leader'
+      ? pendingTasks.filter(t => awaitingBilling(t) || t.assignedToId === member.id)
+      : pendingTasks.filter(t => !awaitingBilling(t) && t.assignedToId === member.id);
+
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
@@ -151,7 +164,7 @@ export function TeamTasks({ user }: { user?: { id: string; name: string; email: 
       {/* Per-member workload tiles */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {staffMembers.map(user => {
-          const userPending = pendingTasks.filter(t => t.assignedToId === user.id);
+          const userPending = tasksFor(user);
           const load = workload(userPending.length);
           return (
             <button
@@ -194,8 +207,8 @@ export function TeamTasks({ user }: { user?: { id: string; name: string; email: 
           title={viewing.id === 'all' ? 'All Staff' : viewing.name}
           subtitle={viewing.id === 'all' ? `${staffMembers.length} members` : roleLabel(viewing.role || '')}
           initials={viewing.id === 'all' ? undefined : initials(viewing.name)}
-          tasks={viewing.id === 'all' ? pendingTasks : pendingTasks.filter(t => t.assignedToId === viewing.id)}
-          showAssignee={viewing.id === 'all'}
+          tasks={viewing.id === 'all' ? pendingTasks : tasksFor(viewing)}
+          showAssignee={viewing.id === 'all' || viewing.role === 'team-leader'}
           onClose={() => setViewing(null)}
         />
       )}
