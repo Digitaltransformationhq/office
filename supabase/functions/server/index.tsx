@@ -3613,6 +3613,23 @@ app.put('/make-server-0abfa7cf/gst/registrations/:id', async (c) => {
     // correction means deleting the registration and adding it again.
     delete row.gstin;
 
+    // Changing the staff name from the register sends the name alone. Link it
+    // to a user when exactly one matches by full or first name, as the Excel
+    // import does; otherwise drop the old link so it cannot point at whoever
+    // held the row before.
+    if (row.responsible_person_name !== undefined && body.responsiblePersonId === undefined) {
+      row.responsible_person_name = String(row.responsible_person_name || '').trim() || null;
+      const needle = String(row.responsible_person_name || '').toLowerCase();
+      const { data: users, error: usersError } = await supabase.from('users').select('id, name');
+      if (usersError) throw usersError;
+      const names = (users || []).map((u: any) => ({ id: u.id, lower: String(u.name || '').trim().toLowerCase() }));
+      const exact = names.filter(u => u.lower === needle);
+      const first = names.filter(u => u.lower.split(/\s+/)[0] === needle);
+      row.responsible_person_id = !needle ? null
+        : exact.length === 1 ? exact[0].id
+        : first.length === 1 ? first[0].id : null;
+    }
+
     const { data, error } = await supabase
       .from('client_gst_registrations')
       .update(row)
