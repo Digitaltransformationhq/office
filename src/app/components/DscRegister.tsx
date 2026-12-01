@@ -186,7 +186,7 @@ export function DscRegister({ user, clients }: {
                   <Head>Password</Head>
                   <Head>Token status</Head>
                   <Head align="center">In / Out</Head>
-                  <Head align="center" className="w-[90px]">{isAdmin ? 'Edit / Delete' : 'Edit'}</Head>
+                  <Head align="center" className="w-[90px]">Edit / Delete</Head>
                 </tr>
               </thead>
               <tbody>
@@ -245,7 +245,7 @@ export function DscRegister({ user, clients }: {
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-center gap-1">
                           <IconButton label={`Edit ${record.holderName}`} onClick={() => setEditing(record)}><Pencil size={14} /></IconButton>
-                          {isAdmin && <DeleteEntryButton label={`Delete ${record.holderName}`} onDelete={() => removeRecord(record)} />}
+                          <DeleteEntryButton label={`Delete ${record.holderName}`} onDelete={() => removeRecord(record)} />
                         </div>
                       </td>
                     </tr>
@@ -303,7 +303,7 @@ export function DscRegister({ user, clients }: {
             setEditing(null);
             showSuccess(editing === 'new' ? 'DSC added.' : 'DSC updated.');
           }}
-          onDelete={editing === 'new' || !isAdmin ? undefined : async () => {
+          onDelete={editing === 'new' ? undefined : async () => {
             await removeRecord(editing);
             setEditing(null);
           }}

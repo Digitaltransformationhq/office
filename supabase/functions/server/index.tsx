@@ -5397,8 +5397,9 @@ app.delete('/make-server-0abfa7cf/dsc-register/:id/movements/:movementId', async
 app.delete('/make-server-0abfa7cf/dsc-register/:id', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
-    if (!actor || String(actor.role || '').toLowerCase() !== 'admin') {
-      return c.json({ success: false, error: 'Only admins can delete a DSC' }, 403);
+    // Anyone who runs Docs Manager can remove a DSC entered by mistake.
+    if (!canUseDocsManager(actor)) {
+      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
     }
     const { error } = await supabase.from('dsc_register').delete().eq('id', c.req.param('id'));
     if (error) throw error;
