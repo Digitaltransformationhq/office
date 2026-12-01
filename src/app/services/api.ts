@@ -493,6 +493,9 @@ export const documentMovementsAPI = {
       data: result.data ? transformDocumentMovement(result.data) : null,
     };
   },
+  /** Removes an In/Out entry recorded by mistake. */
+  remove: async (id: string) =>
+    fetchAPI(`/document-movements/${encodeURIComponent(id)}${actorParam()}`, { method: 'DELETE' }),
 };
 
 // ============================================
@@ -584,6 +587,9 @@ export const dscRegisterAPI = {
     });
     return { ...result, data: result.data ? transformDscMovement(result.data) : null };
   },
+  /** Removes a token In/Out entry recorded by mistake. */
+  removeMovement: async (id: string, movementId: string) =>
+    fetchAPI(`/dsc-register/${encodeURIComponent(id)}/movements/${encodeURIComponent(movementId)}${actorParam()}`, { method: 'DELETE' }),
   getAll: async () => {
     const result = await fetchAPI(`/dsc-register${actorParam()}`);
     return { ...result, data: (result.data || []).map(transformDsc) as DscRecord[] };

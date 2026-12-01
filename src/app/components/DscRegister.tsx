@@ -6,6 +6,7 @@ import { useLiveData } from '../hooks/useLiveData';
 import { useToast } from './Toast';
 import { sortByText } from '../utils/sorting';
 import { normalizeRole } from '../utils/roles';
+import { DeleteEntryButton } from './DeleteEntryButton';
 
 const NAVY = '#1b365d';
 /** A DSC expiring within this many days is flagged amber. */
@@ -119,6 +120,13 @@ export function DscRegister({ user, clients }: {
     }
   };
 
+  const removeRecord = async (record: DscRecord) => {
+    const result = await dscRegisterAPI.remove(record.id);
+    if (!result.success) throw new Error(result.error || 'Could not delete the DSC.');
+    setRecords(previous => previous.filter(item => item.id !== record.id));
+    showSuccess(`DSC of ${record.holderName} deleted.`);
+  };
+
   const chip = (value: StatusFilter, label: string, count: number, tone: string) => (
     <button
       type="button"
@@ -178,7 +186,7 @@ export function DscRegister({ user, clients }: {
                   <Head>Password</Head>
                   <Head>Token status</Head>
                   <Head align="center">In / Out</Head>
-                  <Head align="center" className="w-[70px]">Edit</Head>
+                  <Head align="center" className="w-[90px]">{isAdmin ? 'Edit / Delete' : 'Edit'}</Head>
                 </tr>
               </thead>
               <tbody>
@@ -235,8 +243,9 @@ export function DscRegister({ user, clients }: {
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex justify-center">
+                        <div className="flex items-center justify-center gap-1">
                           <IconButton label={`Edit ${record.holderName}`} onClick={() => setEditing(record)}><Pencil size={14} /></IconButton>
+                          {isAdmin && <DeleteEntryButton label={`Delete ${record.holderName}`} onDelete={() => removeRecord(record)} />}
                         </div>
                       </td>
                     </tr>
@@ -264,7 +273,17 @@ export function DscRegister({ user, clients }: {
         />
       )}
 
-      {historyOf && <DscHistoryModal record={historyOf} onClose={() => setHistoryOf(null)} />}
+      {historyOf && (
+        <DscHistoryModal
+          record={historyOf}
+          onClose={() => setHistoryOf(null)}
+          onDeleted={remaining => {
+            // The newest entry left is the token's status now.
+            setRecords(previous => previous.map(item => item.id === historyOf.id ? { ...item, lastMovement: remaining[0] || null } : item));
+            showSuccess('In/Out entry deleted.');
+          }}
+        />
+      )}
 
       {editing && (
         <DscModal
@@ -285,11 +304,8 @@ export function DscRegister({ user, clients }: {
             showSuccess(editing === 'new' ? 'DSC added.' : 'DSC updated.');
           }}
           onDelete={editing === 'new' || !isAdmin ? undefined : async () => {
-            const result = await dscRegisterAPI.remove(editing.id);
-            if (!result.success) throw new Error(result.error || 'Could not delete the DSC.');
-            setRecords(previous => previous.filter(item => item.id !== editing.id));
+            await removeRecord(editing);
             setEditing(null);
-            showSuccess('DSC deleted.');
           }}
         />
       )}
@@ -361,7 +377,12 @@ function DscMovementModal({ record, direction, onClose, onSave }: {
   );
 }
 
-function DscHistoryModal({ record, onClose }: { record: DscRecord; onClose: () => void }) {
+function DscHistoryModal({ record, onClose, onDeleted }: {
+  record: DscRecord;
+  onClose: () => void;
+  /** Called with the entries left, newest first, after one is deleted. */
+  onDeleted: (remaining: DscMovement[]) => void;
+}) {
   const [movements, setMovements] = useState<DscMovement[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -383,6 +404,14 @@ function DscHistoryModal({ record, onClose }: { record: DscRecord; onClose: () =
     return () => { active = false; };
   }, [record.id]);
 
+  const removeMovement = async (movement: DscMovement) => {
+    const result = await dscRegisterAPI.removeMovement(record.id, movement.id);
+    if (!result.success) throw new Error(result.error || 'Could not delete the entry.');
+    const remaining = movements.filter(item => item.id !== movement.id);
+    setMovements(remaining);
+    onDeleted(remaining);
+  };
+
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 sm:p-8" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-labelledby="dsc-history-title" className="m-auto flex max-h-[82vh] flex-col overflow-hidden rounded-xl bg-white shadow-2xl" style={{ width: 'min(820px, calc(100vw - 32px))' }}>
@@ -403,7 +432,7 @@ function DscHistoryModal({ record, onClose }: { record: DscRecord; onClose: () =
           <div className="flex-1 overflow-auto">
             <table className="w-full min-w-[680px] border-collapse text-sm">
               <thead className="sticky top-0 z-10 bg-[#F9FAFB]">
-                <tr className="border-b border-[#E7EDF4]"><Head>Date &amp; time</Head><Head>In / Out</Head><Head>How received / sent</Head><Head>Notes</Head><Head>Recorded by</Head></tr>
+                <tr className="border-b border-[#E7EDF4]"><Head>Date &amp; time</Head><Head>In / Out</Head><Head>How received / sent</Head><Head>Notes</Head><Head>Recorded by</Head><Head align="center">Delete</Head></tr>
               </thead>
               <tbody>
                 {movements.map(item => (
@@ -413,6 +442,7 @@ function DscHistoryModal({ record, onClose }: { record: DscRecord; onClose: () =
                     <td className="px-4 py-3 text-foreground/75">{item.transferMethod}</td>
                     <td className="max-w-[260px] px-4 py-3 text-foreground/70">{item.details || '—'}</td>
                     <td className="px-4 py-3 text-xs text-foreground/70">{item.recordedByName}</td>
+                    <td className="px-4 py-2 text-center"><DeleteEntryButton label="Delete this entry" onDelete={() => removeMovement(item)} /></td>
                   </tr>
                 ))}
               </tbody>

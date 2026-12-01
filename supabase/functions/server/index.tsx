@@ -5034,6 +5034,33 @@ app.post('/make-server-0abfa7cf/document-movements', async (c) => {
   }
 });
 
+// Remove an In/Out entry recorded by mistake. Deleting an Out puts its In back
+// "in the office"; deleting an In leaves any Out recorded against it standing
+// on its own (source_in_id is ON DELETE SET NULL).
+app.delete('/make-server-0abfa7cf/document-movements/:id', async (c) => {
+  try {
+    const actor = await activeActor(c.req.query('actedById'));
+    if (!canUseDocsManager(actor)) {
+      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+    }
+    const id = Number(c.req.param('id'));
+    if (!Number.isSafeInteger(id)) return c.json({ success: false, error: 'Entry not found' }, 404);
+    const { data, error } = await supabase
+      .from('document_movements')
+      .delete()
+      .eq('id', id)
+      .select('id, client_name, direction, document_type, recorded_at');
+    if (error) throw error;
+    if (!data?.length) return c.json({ success: false, error: 'Entry not found' }, 404);
+    console.log(`Document movement deleted by ${actor.name}:`, JSON.stringify(data[0]));
+    await broadcastChange('document-movements');
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error deleting document movement:', error);
+    return c.json({ success: false, error: 'Failed to delete the entry' }, 500);
+  }
+});
+
 // ============================================
 // DSC REGISTER (Docs Manager)
 // ============================================
@@ -5240,6 +5267,36 @@ app.post('/make-server-0abfa7cf/dsc-register/:id/movements', async (c) => {
   } catch (error) {
     console.log('Error recording DSC movement:', error);
     return c.json({ success: false, error: 'Failed to record DSC In/Out' }, 500);
+  }
+});
+
+// Remove a DSC In/Out entry recorded by mistake. The token's status falls back
+// to the entry before it.
+app.delete('/make-server-0abfa7cf/dsc-register/:id/movements/:movementId', async (c) => {
+  try {
+    const actor = await activeActor(c.req.query('actedById'));
+    if (!canUseDocsManager(actor)) {
+      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+    }
+    const dscId = Number(c.req.param('id'));
+    const movementId = Number(c.req.param('movementId'));
+    if (!Number.isSafeInteger(dscId) || !Number.isSafeInteger(movementId)) {
+      return c.json({ success: false, error: 'Entry not found' }, 404);
+    }
+    const { data, error } = await supabase
+      .from('dsc_movements')
+      .delete()
+      .eq('id', movementId)
+      .eq('dsc_id', dscId)
+      .select('id, dsc_id, direction, recorded_at');
+    if (error) throw error;
+    if (!data?.length) return c.json({ success: false, error: 'Entry not found' }, 404);
+    console.log(`DSC movement deleted by ${actor.name}:`, JSON.stringify(data[0]));
+    await broadcastChange('dsc-register');
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error deleting DSC movement:', error);
+    return c.json({ success: false, error: 'Failed to delete the entry' }, 500);
   }
 });
 

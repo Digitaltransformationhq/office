@@ -7,6 +7,7 @@ import { useToast } from './Toast';
 import { sortByText, sortOptions, sortText } from '../utils/sorting';
 import { exportDocumentMovementsToExcel } from '../utils/exportDocuments';
 import { DscRegister } from './DscRegister';
+import { DeleteEntryButton } from './DeleteEntryButton';
 
 const NAVY = '#1b365d';
 
@@ -142,6 +143,16 @@ export function DocumentMovementManager({ user }: DocumentMovementManagerProps) 
     } finally {
       setExporting(false);
     }
+  };
+
+  const removeMovement = async (movement: DocumentMovement) => {
+    const result = await documentMovementsAPI.remove(movement.id);
+    if (!result.success) throw new Error(result.error || 'Could not delete the entry.');
+    // An Out recorded against a deleted In stays, no longer linked to it.
+    setMovements(previous => previous
+      .filter(item => item.id !== movement.id)
+      .map(item => item.sourceInId === movement.id ? { ...item, sourceInId: null } : item));
+    showSuccess(`${movement.documentType} ${movement.direction} entry deleted.`);
   };
 
   const today = indiaDateKey(new Date());
@@ -309,7 +320,7 @@ export function DocumentMovementManager({ user }: DocumentMovementManagerProps) 
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[850px] border-collapse text-sm">
-              <thead className="bg-[#F9FAFB]"><tr className="border-b border-[#E7EDF4]"><Head>Date &amp; time</Head><Head>Client</Head><Head>In / Out</Head><Head>Document</Head><Head>How received / sent</Head><Head>Details</Head></tr></thead>
+              <thead className="bg-[#F9FAFB]"><tr className="border-b border-[#E7EDF4]"><Head>Date &amp; time</Head><Head>Client</Head><Head>In / Out</Head><Head>Document</Head><Head>How received / sent</Head><Head>Details</Head><Head className="text-center">Delete</Head></tr></thead>
               <tbody>
                 {filteredMovements.slice(0, 100).map(item => (
                   <tr key={item.id} className="border-b border-[#EFF3F8] hover:bg-[#FAFBFD]">
@@ -319,6 +330,7 @@ export function DocumentMovementManager({ user }: DocumentMovementManagerProps) 
                     <td className="px-4 py-3">{item.documentType}</td>
                     <td className="px-4 py-3 text-foreground/75">{item.transferMethod}</td>
                     <td className="max-w-[300px] px-4 py-3 text-foreground/70">{item.details || '—'}</td>
+                    <td className="px-4 py-2 text-center"><DeleteEntryButton label="Delete this entry" onDelete={() => removeMovement(item)} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -352,16 +364,18 @@ export function DocumentMovementManager({ user }: DocumentMovementManagerProps) 
           client={historyClient}
           initialMovements={movements.filter(item => item.clientId === historyClient.id)}
           onClose={() => setHistoryClient(null)}
+          onDelete={removeMovement}
         />
       )}
     </div>
   );
 }
 
-function ClientHistoryModal({ client, initialMovements, onClose }: {
+function ClientHistoryModal({ client, initialMovements, onClose, onDelete }: {
   client: ClientRow;
   initialMovements: DocumentMovement[];
   onClose: () => void;
+  onDelete: (movement: DocumentMovement) => Promise<void>;
 }) {
   const [movements, setMovements] = useState(initialMovements);
   const [loading, setLoading] = useState(true);
@@ -431,7 +445,7 @@ function ClientHistoryModal({ client, initialMovements, onClose }: {
           <div className="flex-1 overflow-auto">
             <table className="w-full min-w-[760px] border-collapse text-sm">
               <thead className="sticky top-0 z-10 bg-[#F9FAFB]">
-                <tr className="border-b border-[#E7EDF4]"><Head>Date &amp; time</Head><Head>In / Out</Head><Head>Document type</Head><Head>How received / sent</Head><Head>Contents / notes</Head></tr>
+                <tr className="border-b border-[#E7EDF4]"><Head>Date &amp; time</Head><Head>In / Out</Head><Head>Document type</Head><Head>How received / sent</Head><Head>Contents / notes</Head><Head className="text-center">Delete</Head></tr>
               </thead>
               <tbody>
                 {movements.map(item => (
@@ -441,6 +455,15 @@ function ClientHistoryModal({ client, initialMovements, onClose }: {
                     <td className="px-4 py-3 font-medium" style={{ color: NAVY }}>{item.documentType}</td>
                     <td className="px-4 py-3 text-foreground/75">{item.transferMethod}</td>
                     <td className="max-w-[320px] px-4 py-3 text-foreground/70">{item.details || '—'}</td>
+                    <td className="px-4 py-2 text-center">
+                      <DeleteEntryButton
+                        label="Delete this entry"
+                        onDelete={async () => {
+                          await onDelete(item);
+                          setMovements(previous => previous.filter(other => other.id !== item.id));
+                        }}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
