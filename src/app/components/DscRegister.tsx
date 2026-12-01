@@ -48,7 +48,7 @@ export function DscRegister({ user, clients }: {
   const { showSuccess, showError } = useToast();
   const isAdmin = normalizeRole(user.role) === 'admin';
   // Partners, directors and admin get every count; the documents desk gets the
-  // three it works from: the total, what has expired and what is in the office.
+  // four it works from: the total, expiring soon, expired and in the office.
   const seesAllCounts = isApproverRole(user.role);
   const [records, setRecords] = useState<DscRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -143,10 +143,10 @@ export function DscRegister({ user, clients }: {
 
   return (
     <div className="space-y-4">
-      <div className={`grid gap-3 ${seesAllCounts ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-7' : 'grid-cols-3'}`}>
+      <div className={`grid gap-3 ${seesAllCounts ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-7' : 'grid-cols-2 sm:grid-cols-4'}`}>
         {chip('', 'All DSCs', records.length, NAVY)}
         {seesAllCounts && chip('valid', 'Valid', counts.valid, '#15803d')}
-        {seesAllCounts && chip('soon', `Expiring ≤ ${EXPIRING_SOON_DAYS} days`, counts.soon, '#b45309')}
+        {chip('soon', `Expiring ≤ ${EXPIRING_SOON_DAYS} days`, counts.soon, '#b45309')}
         {chip('expired', 'Expired', counts.expired, '#b91c1c')}
         {seesAllCounts && chip('none', 'No expiry date', counts.none, '#64748b')}
         {seesAllCounts && chip('review', 'Needs review', counts.review, '#b45309')}
