@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Search } from 'lucide-react';
+import { Check, ChevronDown, Search, Upload } from 'lucide-react';
+import { AccountingExcelImportModal } from './AccountingExcelImportModal';
 import { accountingAPI, type AccountingControlItem } from '../services/api';
 import { useLiveData } from '../hooks/useLiveData';
 import { useToast } from './Toast';
@@ -32,7 +33,8 @@ const currentAccountingMonth = () => {
 };
 
 export function Accounting() {
-  const { showError } = useToast();
+  const { showError, showSuccess } = useToast();
+  const [importingExcel, setImportingExcel] = useState(false);
   const [items, setItems] = useState<AccountingControlItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -184,9 +186,20 @@ export function Accounting() {
           <h1 className="text-[1.5rem] font-semibold tracking-tight" style={{ color: NAVY }}>Accounting</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">Accounting control list for client books</p>
         </div>
-        <span className="rounded-lg border border-[#E7EDF4] bg-white px-3.5 py-2 text-sm font-medium" style={{ color: NAVY }}>
-          F.Y. {FINANCIAL_YEAR}
-        </span>
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <button
+            type="button"
+            onClick={() => setImportingExcel(true)}
+            disabled={loading}
+            className="flex items-center gap-2 rounded-full border border-[#CBD8E6] bg-white px-4 py-2 text-sm font-medium transition hover:bg-[#F4F7FB] disabled:opacity-50"
+            style={{ color: NAVY }}
+          >
+            <Upload size={15} /> Update from Excel
+          </button>
+          <span className="rounded-lg border border-[#E7EDF4] bg-white px-3.5 py-2 text-sm font-medium" style={{ color: NAVY }}>
+            F.Y. {FINANCIAL_YEAR}
+          </span>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -342,6 +355,21 @@ export function Accounting() {
           </div>
         )}
       </section>
+
+      {importingExcel && (
+        <AccountingExcelImportModal
+          items={items}
+          financialYear={FINANCIAL_YEAR}
+          month={selectedMonth}
+          monthLabel={selectedMonthInfo.label}
+          onClose={() => setImportingExcel(false)}
+          onImported={updated => {
+            setImportingExcel(false);
+            showSuccess(`${updated} accounting record${updated === 1 ? '' : 's'} updated from Excel.`);
+            load({ silent: true });
+          }}
+        />
+      )}
     </div>
   );
 }

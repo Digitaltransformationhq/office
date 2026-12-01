@@ -1959,6 +1959,83 @@ app.get('/make-server-0abfa7cf/accounting-control', async (c) => {
   }
 });
 
+/**
+ * Bulk update from an Excel sheet. The browser parses the sheet, matches its
+ * rows to existing items and sends only what differs; nothing is created or
+ * deleted here. Ticks are merged into the one month named in the request.
+ */
+app.post('/make-server-0abfa7cf/accounting-control/import', async (c) => {
+  try {
+    const body = await c.req.json();
+    const financialYear = String(body.financialYear || '');
+    const month = String(body.month || '');
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    const startYear = Number(financialYear.slice(0, 4));
+    const allowedMonths = new Set([
+      ...Array.from({ length: 9 }, (_, index) => `${startYear}-${String(index + 4).padStart(2, '0')}`),
+      ...Array.from({ length: 3 }, (_, index) => `${startYear + 1}-${String(index + 1).padStart(2, '0')}`),
+    ]);
+    if (!/^\d{4}-\d{2}$/.test(financialYear) || !allowedMonths.has(month)) {
+      return c.json({ success: false, error: 'A valid financial year and month are required' }, 400);
+    }
+    if (rows.length === 0 || rows.length > 2000) {
+      return c.json({ success: false, error: 'The sheet has no changes to apply' }, 400);
+    }
+
+    const ids = [...new Set(rows.map((row: any) => Number(row.id)).filter(Number.isSafeInteger))];
+    const { data: existing, error: existingError } = await supabase
+      .from('accounting_control_items')
+      .select('id, monthly_checks')
+      .eq('financial_year', financialYear)
+      .in('id', ids);
+    if (existingError) throw existingError;
+    const current = new Map((existing || []).map((item: any) => [Number(item.id), item]));
+
+    const now = new Date().toISOString();
+    const updates: Array<{ id: number; fields: Record<string, any> }> = [];
+    for (const row of rows) {
+      const item: any = current.get(Number(row.id));
+      if (!item) continue;
+      const fields: Record<string, any> = {};
+      const set = (key: string, column: string) => {
+        const value = String(row[key] ?? '').trim();
+        if (value) fields[column] = value;
+      };
+      set('accountType', 'account_type');
+      set('reviewFrequency', 'review_frequency');
+      set('responsiblePerson', 'responsible_person');
+      set('remarks', 'remarks');
+      const ticks: Record<string, boolean> = {};
+      for (const field of ['sales', 'purchase', 'bank', 'suspense']) {
+        if (typeof row.ticks?.[field] === 'boolean') ticks[field] = row.ticks[field];
+      }
+      if (Object.keys(ticks).length) {
+        const checks = item.monthly_checks || {};
+        fields.monthly_checks = { ...checks, [month]: { ...(checks[month] || {}), ...ticks } };
+        // Keep the item current in case the sheet lists the same client twice.
+        item.monthly_checks = fields.monthly_checks;
+      }
+      if (Object.keys(fields).length) updates.push({ id: Number(row.id), fields: { ...fields, updated_at: now } });
+    }
+
+    for (let start = 0; start < updates.length; start += 20) {
+      const results = await Promise.all(updates.slice(start, start + 20).map(update => supabase
+        .from('accounting_control_items')
+        .update(update.fields)
+        .eq('id', update.id)));
+      const failed = results.find(result => result.error);
+      if (failed?.error) throw failed.error;
+    }
+
+    console.log(`Accounting Excel import: ${updates.length} rows updated for ${month}`);
+    await broadcastChange('accounting');
+    return c.json({ success: true, data: { updated: updates.length } });
+  } catch (error) {
+    console.log('Error importing accounting control:', error);
+    return c.json({ success: false, error: 'Failed to update accounting records from Excel' }, 500);
+  }
+});
+
 app.put('/make-server-0abfa7cf/accounting-control/:id', async (c) => {
   try {
     const id = c.req.param('id');

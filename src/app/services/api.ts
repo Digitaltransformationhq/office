@@ -1076,6 +1076,22 @@ export const accountingAPI = {
     });
     return { ...result, data: result.data ? transformAccountingItem(result.data) : null };
   },
+  /**
+   * Bulk update from an Excel sheet parsed in the browser. Only existing rows
+   * are changed; ticks are applied to `month`.
+   */
+  importExcel: async (payload: {
+    financialYear: string;
+    month: string;
+    rows: Array<{
+      id: string;
+      accountType?: string;
+      reviewFrequency?: string;
+      responsiblePerson?: string;
+      remarks?: string;
+      ticks?: Partial<Record<'sales' | 'purchase' | 'bank' | 'suspense', boolean>>;
+    }>;
+  }) => fetchAPI('/accounting-control/import', { method: 'POST', body: JSON.stringify(payload) }),
 };
 
 // ============================================
