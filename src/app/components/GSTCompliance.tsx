@@ -23,7 +23,7 @@ const RETURN_TYPES: ReturnType_[] = ['GSTR-1', 'GSTR-3B'];
 /** Widths of the three frozen columns, needed to place the initial scroll. */
 const W_CLIENT = 248;
 const W_FREQ = 40;
-const W_STAFF = 92;
+const W_STAFF = 104;
 const FROZEN = W_CLIENT + W_FREQ + W_STAFF;
 
 interface GSTComplianceProps {
@@ -45,7 +45,11 @@ interface GSTComplianceProps {
  * behind a click would have traded that away for nothing.
  */
 export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps) {
-  const { showError } = useToast();
+  const { showError, showSuccess } = useToast();
+
+  // Staff names being typed in the grid, by registration id, until saved.
+  const [staffDrafts, setStaffDrafts] = useState<Record<string, string>>({});
+  const [savingStaff, setSavingStaff] = useState<Set<string>>(new Set());
 
   const [financialYear, setFinancialYear] = useState(financialYearOf());
   const [availableYears, setAvailableYears] = useState<string[]>([]);
@@ -250,6 +254,35 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
     };
     if (saved.financialYear === financialYear) setFilings(merge);
     if (saved.financialYear === annualYear) setAnnual(a => ({ ...a, filings: merge(a.filings) }));
+  };
+
+  /*
+   * Registrations move between staff, so the name in the Staff column is
+   * editable: pick someone already in the register or type a new name. Saved on
+   * leaving the field. Clearing the name leaves the registration unassigned.
+   */
+  const saveStaff = async (r: GstRegistration) => {
+    const draft = staffDrafts[r.id];
+    const clearDraft = () => setStaffDrafts(({ [r.id]: _, ...rest }) => rest);
+    if (draft === undefined) return;
+    const name = draft.trim();
+    if (name === (r.responsiblePersonName || '')) { clearDraft(); return; }
+    setSavingStaff(previous => new Set(previous).add(r.id));
+    try {
+      const result = await gstAPI.updateRegistration(r.id, { responsiblePersonName: name });
+      if (!result.success || !result.data) throw new Error(result.error || 'Could not change the staff name.');
+      // The reply has no client details, so only the staff fields are taken from it.
+      const patch = { responsiblePersonName: result.data.responsiblePersonName, responsiblePersonId: result.data.responsiblePersonId };
+      const apply = (list: GstRegistration[]) => list.map(row => row.id === r.id ? { ...row, ...patch } : row);
+      setRegistrations(apply);
+      setAnnual(a => ({ ...a, registrations: apply(a.registrations) }));
+      clearDraft();
+      showSuccess(name ? `${r.clientName} is now with ${name}.` : `${r.clientName} is now unassigned.`);
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Could not change the staff name.');
+    } finally {
+      setSavingStaff(previous => { const next = new Set(previous); next.delete(r.id); return next; });
+    }
   };
 
   const exportMonthly = async () => {
@@ -512,8 +545,22 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
                       >
                         {r.filingFrequency === 'Not Applicable' ? '–' : r.filingFrequency.charAt(0)}
                       </td>
-                      <td className="truncate border-b border-r border-[#E7EDF4] bg-white px-2 text-[0.72rem] text-muted-foreground group-hover:bg-[#F7FAFF]" style={{ maxWidth: W_STAFF }}>
-                        {r.responsiblePersonName || '—'}
+                      <td className="border-b border-r border-[#E7EDF4] bg-white px-1 group-hover:bg-[#F7FAFF]" style={{ width: W_STAFF, maxWidth: W_STAFF }}>
+                        <input
+                          list="gst-staff-names"
+                          value={staffDrafts[r.id] ?? (r.responsiblePersonName || '')}
+                          onChange={e => setStaffDrafts(previous => ({ ...previous, [r.id]: e.target.value }))}
+                          onBlur={() => saveStaff(r)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') e.currentTarget.blur();
+                            if (e.key === 'Escape') setStaffDrafts(({ [r.id]: _, ...rest }) => rest);
+                          }}
+                          disabled={savingStaff.has(r.id)}
+                          placeholder="—"
+                          aria-label={`Staff for ${r.clientName}`}
+                          title="Change the staff name"
+                          className="w-full rounded-md border border-transparent bg-transparent px-1 py-1 text-[0.72rem] text-muted-foreground outline-none transition hover:border-[#E7EDF4] focus:border-[#1b365d] focus:bg-white focus:text-foreground focus:ring-2 focus:ring-[#1b365d]/10 disabled:opacity-50"
+                        />
                       </td>
 
                       {months.map((m, i) => RETURN_TYPES.map((rt, j) => {
@@ -540,6 +587,9 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
                 })}
               </tbody>
             </table>
+            <datalist id="gst-staff-names">
+              {people.map(name => <option key={name} value={name} />)}
+            </datalist>
           </div>
           </>
         )}
