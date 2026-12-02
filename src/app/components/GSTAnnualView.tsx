@@ -1,5 +1,5 @@
 import { ClientMasterName } from './ClientMasterName';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { GstFiling, GstRegistration } from '../services/api';
 import { Search, ChevronDown, Download } from 'lucide-react';
 import { sortByText, sortText } from '../utils/sorting';
@@ -19,6 +19,15 @@ interface GSTAnnualViewProps {
   filings: GstFiling[];
   financialYear: string;
   onOpen: (registration: GstRegistration, period: GstPeriod, returnType: AnnualReturnType, filing: GstFiling | null) => void;
+  /** Totals for the summary cards the page shows above this view. */
+  onSummary?: (summary: GstAnnualSummary) => void;
+}
+
+export interface GstAnnualSummary {
+  registrations: number;
+  due: number;
+  done: number;
+  overdue: number;
 }
 
 /**
@@ -35,7 +44,7 @@ interface GSTAnnualViewProps {
  * toggle, reaches every other one so a return can be started for a client the
  * spreadsheet never listed.
  */
-export function GSTAnnualView({ registrations, filings, financialYear, onOpen, onOpenClient, compositionOnly = false }: GSTAnnualViewProps) {
+export function GSTAnnualView({ registrations, filings, financialYear, onOpen, onOpenClient, onSummary, compositionOnly = false }: GSTAnnualViewProps) {
   const { showError } = useToast();
   const visibleReturns = compositionOnly ? ANNUAL_RETURNS.filter(r => r.type === 'GSTR-4') : ANNUAL_RETURNS;
   const period = useMemo(() => annualPeriod(financialYear), [financialYear]);
@@ -145,6 +154,13 @@ export function GSTAnnualView({ registrations, filings, financialYear, onOpen, o
     }
     return { owed, done, overdue };
   }, [recorded, filingMap, financialYear]);
+
+  // Composition lists every composition client; the annual tab, by default,
+  // those with an annual return recorded — the count matches what is listed.
+  const listed = compositionOnly ? candidates.length : recorded.length;
+  useEffect(() => {
+    onSummary?.({ registrations: listed, due: summary.owed, done: summary.done, overdue: summary.overdue });
+  }, [listed, summary.owed, summary.done, summary.overdue]);
 
   const exportRows = async () => {
     if (rows.length === 0 || exporting) return;

@@ -5,7 +5,7 @@ import { useToast } from './Toast';
 import { useLiveData } from '../hooks/useLiveData';
 import { GSTFilingModal } from './GSTFilingModal';
 import { GSTExcelImportModal } from './GSTExcelImportModal';
-import { GSTAnnualView } from './GSTAnnualView';
+import { GSTAnnualView, type GstAnnualSummary } from './GSTAnnualView';
 import { GSTMonthlyMobile } from './GSTMonthlyMobile';
 import { Search, AlertTriangle, CheckCircle2, Clock, ChevronDown, Upload, Download } from 'lucide-react';
 import { sortByText, sortText } from '../utils/sorting';
@@ -78,6 +78,7 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
    * them permanently wrong.
    */
   const [tab, setTab] = useState<'monthly' | 'annual' | 'composition'>('monthly');
+  const [annualSummary, setAnnualSummary] = useState<GstAnnualSummary | null>(null);
   const [annualYear, setAnnualYear] = useState(() => {
     const y = Number(financialYearOf().slice(0, 4)) - 1;
     return `${y}-${String((y + 1) % 100).padStart(2, '0')}`;
@@ -358,13 +359,22 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
         ))}
       </div>
 
-      {/* Summary */}
-      <div className={`grid grid-cols-2 gap-3 lg:grid-cols-4 ${tab === 'monthly' ? '' : 'hidden'}`}>
-        <Stat label="Registrations" value={filtered.length} tone="neutral" />
-        <Stat label="Returns due to date" value={summary.due} tone="neutral" icon={Clock} />
-        <Stat label="Completed" value={summary.filed} tone="good" icon={CheckCircle2} />
-        <Stat label="Past due date" value={summary.overdue} tone={summary.overdue ? 'bad' : 'neutral'} icon={AlertTriangle} />
-      </div>
+      {/* Summary — the same four cards on every tab */}
+      {tab === 'monthly' ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Registrations" value={filtered.length} tone="neutral" />
+          <Stat label="Returns due to date" value={summary.due} tone="neutral" icon={Clock} />
+          <Stat label="Completed" value={summary.filed} tone="good" icon={CheckCircle2} />
+          <Stat label="Past due date" value={summary.overdue} tone={summary.overdue ? 'bad' : 'neutral'} icon={AlertTriangle} />
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Registrations" value={annualSummary?.registrations ?? 0} tone="neutral" />
+          <Stat label="Returns due" value={annualSummary?.due ?? 0} tone="neutral" icon={Clock} />
+          <Stat label="Completed" value={annualSummary?.done ?? 0} tone="good" icon={CheckCircle2} />
+          <Stat label="Past due date" value={annualSummary?.overdue ?? 0} tone={annualSummary?.overdue ? 'bad' : 'neutral'} icon={AlertTriangle} />
+        </div>
+      )}
 
       <section className="overflow-hidden rounded-xl border border-[#E7EDF4] bg-white">
         {/* Filters. Monthly only — the annual list is short enough to read whole. */}
@@ -412,6 +422,7 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
               onOpenClient={onOpenClient}
               key={tab}
               compositionOnly={tab === 'composition'}
+              onSummary={setAnnualSummary}
               registrations={annual.registrations}
               filings={annual.filings}
               financialYear={annualYear}
