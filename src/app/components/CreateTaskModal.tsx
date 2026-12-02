@@ -46,6 +46,12 @@ export function CreateTaskModal({ onClose, onTaskCreated, currentUserRole, curre
     completionDate: '',
     comments: '',
     /**
+     * What the creator expects this work to bill. Required before the task
+     * exists, so it never starts unpriced; the approver still sets the final
+     * billing amount when the finished work is signed off.
+     */
+    expectedAmount: '',
+    /**
      * Required. A partner, admin or director is defaulted to themselves — they
      * are the likeliest answer and it saves a hunt — but the field is theirs to
      * change, and anybody else starts with nothing chosen so the decision is
@@ -111,6 +117,13 @@ export function CreateTaskModal({ onClose, onTaskCreated, currentUserRole, curre
         return;
       }
 
+      const expectedAmount = parseFloat(formData.expectedAmount);
+      if (!formData.expectedAmount.trim() || isNaN(expectedAmount) || expectedAmount < 0) {
+        alert('Please enter the expected amount for this task.');
+        setLoading(false);
+        return;
+      }
+
       /**
        * Every assigned task can begin immediately. The person named here is the
        * completion approver, used after the work is done when the fee is set.
@@ -133,7 +146,7 @@ export function CreateTaskModal({ onClose, onTaskCreated, currentUserRole, curre
         targetDate: formData.completionDate,
         comments: formData.comments,
         estimatedHours: 0,
-        budgetedFee: 0,
+        budgetedFee: expectedAmount,
         createdBy: currentUser?.name || 'Unknown',
         createdById: currentUser?.id || '',
         approverId,
@@ -358,6 +371,20 @@ export function CreateTaskModal({ onClose, onTaskCreated, currentUserRole, curre
                   </option>
                 ))}
               </SelectField>
+            </Field>
+
+            <Field label="Expected amount (₹)" hint="Enter 0 for FOC work · final amount is confirmed at approval" required>
+              <input
+                className={inputCls}
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                value={formData.expectedAmount}
+                onChange={e => setFormData({ ...formData, expectedAmount: e.target.value })}
+                placeholder="0.00"
+                required
+              />
             </Field>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

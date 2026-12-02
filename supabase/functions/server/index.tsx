@@ -668,6 +668,14 @@ app.post('/make-server-0abfa7cf/tasks', async (c) => {
     const body = await c.req.json();
     const taskId = `task:${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
+    // A task is priced before it exists. Zero is a real answer (work that will
+    // not be billed); a missing or unreadable amount is not.
+    const expectedAmount = Number(body.budgetedFee);
+    if (body.budgetedFee === undefined || body.budgetedFee === null || body.budgetedFee === '' ||
+        !Number.isFinite(expectedAmount) || expectedAmount < 0) {
+      return c.json({ success: false, error: 'Enter the expected amount for this task' }, 400);
+    }
+
     console.log('=== TASK CREATE REQUEST ===');
     console.log('Request body:', JSON.stringify(body, null, 2));
 
@@ -686,7 +694,7 @@ app.post('/make-server-0abfa7cf/tasks', async (c) => {
       target_date: body.targetDate,
       completion_date: body.completionDate || null,
       estimated_hours: body.estimatedHours || 0,
-      budgeted_fee: body.budgetedFee || 0,
+      budgeted_fee: expectedAmount,
       hours_logged: 0,
       comments: body.comments || '',
     };
@@ -779,6 +787,15 @@ app.put('/make-server-0abfa7cf/tasks/:taskId', async (c) => {
     if (body.completionDate !== undefined) updates.completion_date = body.completionDate;
     if (body.hoursLogged !== undefined) updates.hours_logged = body.hoursLogged;
     if (body.comments !== undefined) updates.comments = body.comments;
+
+    // The expected amount, confirmed or corrected whenever the task is reassigned.
+    if (body.budgetedFee !== undefined) {
+      const expectedAmount = Number(body.budgetedFee);
+      if (!Number.isFinite(expectedAmount) || expectedAmount < 0) {
+        return c.json({ success: false, error: 'Enter a valid expected amount' }, 400);
+      }
+      updates.budgeted_fee = expectedAmount;
+    }
 
     // Billing fields - only add if provided
     if (body.billingFees !== undefined) updates.billing_fees = body.billingFees;

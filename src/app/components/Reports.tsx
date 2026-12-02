@@ -5,6 +5,7 @@ import { useToast } from './Toast';
 import { ClipboardList, Wallet, BarChart3, Download, IndianRupee, Users, TrendingUp, ChevronDown, Receipt, Search, X, Clock, ListChecks, Check } from 'lucide-react';
 import { statusColor, statusLabel, isFinishedTask, TASK_STATUS } from '../utils/taskStatus';
 import { sortByText, sortTasks, sortText } from '../utils/sorting';
+import { isApproverRole } from '../utils/roles';
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
@@ -248,7 +249,19 @@ export function Reports({ user }: ReportsProps) {
       return false;
     }
 
-    const headers = ['Client', 'Task', 'Category', 'Status', 'Billed By', 'Assigned To', 'Target Date', 'Completion Date'];
+    // created_at is a full timestamp; the sheet's other dates are plain
+    // YYYY-MM-DD, so it is cut to the local calendar day to match them.
+    const createdOn = (value?: string) => {
+      const date = value ? new Date(value) : null;
+      if (!date || Number.isNaN(date.getTime())) return 'N/A';
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+
+    // The expected amount is for the people who price work: approvers,
+    // partners and admin. Everyone else gets the export without it.
+    const showAmount = isApproverRole(user?.role);
+    const headers = ['Client', 'Task', 'Category', 'Status', 'Billed By', 'Assigned To', 'Target Date', 'Completion Date', 'Created By', 'Created On',
+      ...(showAmount ? ['Expected Amount'] : [])];
     const rows = selectedTasks.map(task => [
       task.client,
       task.task,
@@ -258,6 +271,9 @@ export function Reports({ user }: ReportsProps) {
       task.assignedTo,
       task.targetDate || 'N/A',
       task.completionDate || 'N/A',
+      task.createdBy || 'Not recorded',
+      createdOn(task.createdAt),
+      ...(showAmount ? [task.budgetedFee ?? ''] : []),
     ]);
     const csv = [headers, ...rows]
       .map(row => row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))

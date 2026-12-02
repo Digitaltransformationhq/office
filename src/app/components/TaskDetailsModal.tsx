@@ -168,7 +168,7 @@ function TaskDetail({ task, showBilling, canAct, onEdit, onOpenThread }: {
   ];
 
   const billing: [string, React.ReactNode][] = showBilling ? [
-    ['Budgeted fee', task.budgetedFee ? rupees(task.budgetedFee) : ''],
+    ['Expected amount', task.budgetedFee ? rupees(task.budgetedFee) : ''],
     ['Billing fees', task.billingFees ? rupees(task.billingFees) : ''],
     ['Taxable amount', task.taxableAmount ? rupees(task.taxableAmount) : ''],
     ['Billing note', task.billingDescription],
