@@ -22,6 +22,16 @@ export function ReassignTaskModal({ task, currentUser, onClose, onSuccess }: Rea
   const [loading, setLoading] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [notes, setNotes] = useState('');
+  // Carried over from the task so the assigner confirms or corrects it; a task
+  // created before amounts were required arrives blank and must be priced here.
+  const [expectedAmount, setExpectedAmount] = useState(
+    Number(task.budgetedFee) > 0 ? String(task.budgetedFee) : ''
+  );
+  // Only approvers, partners and admin may see an amount somebody else set.
+  // Anyone else handing on an already-priced task passes it on unseen and
+  // unchanged; they are asked only when the task has no amount yet (or is FOC).
+  const amountOnTask = Number(task.budgetedFee) > 0;
+  const askAmount = isApproverRole(currentUser.role) || !amountOnTask;
   const [personSearch, setPersonSearch] = useState('');
   const [showPersonDropdown, setShowPersonDropdown] = useState(false);
 
@@ -62,6 +72,12 @@ export function ReassignTaskModal({ task, currentUser, onClose, onSuccess }: Rea
       return;
     }
 
+    const amount = askAmount ? parseFloat(expectedAmount) : Number(task.budgetedFee);
+    if (askAmount && (!expectedAmount.trim() || isNaN(amount) || amount < 0)) {
+      alert('Please enter the expected amount for this task');
+      return;
+    }
+
     const confirmMessage = `Reassign this task to ${selectedUser.name}?\n\nTask: ${task.task}\nClient: ${task.client}\n\nThey must accept it before starting.`;
 
     if (!confirm(confirmMessage)) {
@@ -79,6 +95,7 @@ export function ReassignTaskModal({ task, currentUser, onClose, onSuccess }: Rea
         reassignedFromName: currentUser.name,
         assignmentStatus: 'Pending Acceptance',
         reassignedAt: new Date().toISOString(),
+        ...(askAmount ? { budgetedFee: amount } : {}),
       };
 
       // Set original assigner if not already set
@@ -248,6 +265,26 @@ export function ReassignTaskModal({ task, currentUser, onClose, onSuccess }: Rea
             )}
           </div>
 
+          {askAmount && <div>
+            <label className="mb-1.5 block text-sm font-medium" style={{ color: NAVY }}>
+              Expected amount (₹) <span className="text-[#c0392b]">*</span>
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              value={expectedAmount}
+              onChange={(e) => setExpectedAmount(e.target.value)}
+              placeholder="0.00"
+              disabled={loading}
+              className={fieldCls}
+            />
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              Enter 0 for FOC work. The final billing amount is still confirmed when the finished work is approved.
+            </p>
+          </div>}
+
           <div>
             <label className="mb-1.5 block text-sm font-medium" style={{ color: NAVY }}>
               Reason <span className="font-normal text-muted-foreground">(optional)</span>
@@ -282,7 +319,7 @@ export function ReassignTaskModal({ task, currentUser, onClose, onSuccess }: Rea
           <Button
             type="button"
             onClick={handleReassign}
-            disabled={loading || !selectedUserId}
+            disabled={loading || !selectedUserId || (askAmount && !expectedAmount.trim())}
             className="flex-1"
           >
             {loading ? 'Reassigning...' : 'Reassign Task'}

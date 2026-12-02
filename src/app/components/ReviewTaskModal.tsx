@@ -56,7 +56,10 @@ export function ReviewTaskModal({
   );
 
   const [billingAmount, setBillingAmount] = useState(
-    task.taxableAmount != null ? String(task.taxableAmount) : ''
+    // Starts from the amount entered when the task was created or assigned,
+    // so the approver confirms or corrects it instead of typing it afresh.
+    task.taxableAmount != null ? String(task.taxableAmount)
+      : Number((task as any).budgetedFee) > 0 ? String((task as any).budgetedFee) : ''
   );
   const [billingNote, setBillingNote] = useState(task.billingDescription || '');
   /**
