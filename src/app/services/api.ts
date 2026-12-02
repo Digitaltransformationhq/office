@@ -1226,11 +1226,20 @@ export const gstAPI = {
    */
   getRegister: async (financialYear: string) => {
     const result = await fetchAPI(`/gst/register?fy=${encodeURIComponent(financialYear)}`);
+    const registrations: GstRegistration[] = (result.data?.registrations || []).map(transformGstRegistration);
+    // A client with several GSTINs (a TDS registration, another state) would
+    // otherwise show the same client name on every row. Those rows show each
+    // registration's own name, e.g. "Neelkanth Metals (TDS)".
+    const perClient = new Map<string, number>();
+    for (const r of registrations) perClient.set(r.clientId, (perClient.get(r.clientId) || 0) + 1);
+    for (const r of registrations) {
+      if ((perClient.get(r.clientId) || 0) > 1 && r.tradeName?.trim()) r.clientName = r.tradeName.trim();
+    }
     return {
       ...result,
       data: {
         financialYear,
-        registrations: (result.data?.registrations || []).map(transformGstRegistration),
+        registrations,
         filings: (result.data?.filings || []).map(transformGstFiling),
       },
     };

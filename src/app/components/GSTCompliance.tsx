@@ -207,9 +207,10 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
     return sortByText(registrations.filter(r => {
       if (r.status === 'Cancelled') return false;
       if (!r.selectedServices.includes('gstFees') || r.discontinuedServices.includes('gstFees')) return false;
-      // Composition work has its own tab. Keeping those registrations here
-      // produced empty monthly rows because they do not file GSTR-1 or GSTR-3B.
-      if (r.filingFrequency === 'Composition') return false;
+      // Composition registrations are listed here too, so this list matches the
+      // office's client sheet. They owe no GSTR-1 / 3B (returnsFor gives none),
+      // so they add nothing to the due or overdue counts; GSTR-4 stays on the
+      // Composition tab.
       if (person !== 'all' && r.responsiblePersonName !== person) return false;
       if (frequency !== 'all' && r.filingFrequency !== frequency) return false;
       if (q && ![r.clientName, r.gstin, r.codeNo, r.pan, r.tradeName]
@@ -382,7 +383,7 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
               {people.map(p => <option key={p} value={p}>{p}</option>)}
             </Select>
             <Select value={frequency} onChange={setFrequency} label="All frequencies">
-              {['Monthly', 'Quarterly', 'Annual', 'Irregular', 'Not Applicable']
+              {['Monthly', 'Quarterly', 'Composition', 'Annual', 'Irregular', 'Not Applicable']
                 .map(f => <option key={f} value={f}>{f}</option>)}
             </Select>
             <label className="col-span-2 flex cursor-pointer items-center gap-2 rounded-lg border border-[#E7EDF4] px-3 py-2 text-sm sm:col-span-1">
