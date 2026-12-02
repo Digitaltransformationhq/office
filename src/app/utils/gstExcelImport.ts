@@ -229,6 +229,15 @@ const findHeader = (data: ExcelCell[][], returnType: string) =>
     row.some(cell => normalized(cell) === 'GSTIN') && row.some(cell => normalized(cell) === returnType));
 
 /**
+ * Where a titled column sits on the header row, or -1. The annual tabs are
+ * read by title, never by position: the office dropped the `M /Q` column from
+ * `GSTR-9 & 9C`, which moved every column after it one to the left and had the
+ * GSTR-9C answers recorded as GSTR-9.
+ */
+const columnOf = (headerRow: ExcelCell[] = [], ...titles: string[]) =>
+  headerRow.findIndex(cell => titles.includes(normalized(cell)));
+
+/**
  * Annual-return tabs, either carried in the monthly register workbook or
  * uploaded on their own. Sheets are found by their usual names first, then by
  * header, so a renamed tab in a standalone workbook still reads.
@@ -249,12 +258,18 @@ export function parseGstAnnualSheets(
     if (header === -1) warnings.push(`Annual sheet "${regular.sheet}" was found but its header could not be read.`);
     else regular.data.slice(header + 1).forEach((row, offset) => {
       const rowNumber = header + offset + 2;
-      const gstin = normalized(row[3]).replace(/\s/g, '');
+      const columns = regular.data[header];
+      const gstin = normalized(row[columnOf(columns, 'GSTIN')]).replace(/\s/g, '');
       if (!gstin) return;
       gstinsRead.add(gstin);
-      ([['GSTR-9', 6, 9], ['GSTR-9C', 7, 10]] as const).forEach(([returnType, appliesCol, dateCol]) => {
+      (['GSTR-9', 'GSTR-9C'] as const).forEach(returnType => {
+        const appliesCol = columnOf(columns, returnType);
+        const dateCol = columnOf(columns, `${returnType} FILLING DATE`, `${returnType} FILING DATE`);
+        // A workbook without this return's column says nothing about it; the
+        // neighbouring column must never be read in its place.
+        if (appliesCol === -1) return;
         const applies = normalized(row[appliesCol]);
-        const date = filingDate(row[dateCol]);
+        const date = dateCol === -1 ? null : filingDate(row[dateCol]);
         if (!applies && !date) return;
         const status: GstFilingStatus = date ? 'Filed' : applies === 'NO' ? 'Not Applicable' : 'Pending';
         filings.push({
@@ -275,8 +290,9 @@ export function parseGstAnnualSheets(
     if (header === -1) warnings.push(`Annual sheet "${composition.sheet}" was found but its header could not be read.`);
     else composition.data.slice(header + 1).forEach((row, offset) => {
       const rowNumber = header + offset + 2;
-      const gstin = normalized(row[3]).replace(/\s/g, '');
-      const raw = row[5];
+      const columns = composition.data[header];
+      const gstin = normalized(row[columnOf(columns, 'GSTIN')]).replace(/\s/g, '');
+      const raw = row[columnOf(columns, 'GSTR-4')];
       if (gstin) gstinsRead.add(gstin);
       if (!gstin || !text(raw)) return;
       const date = filingDate(raw);
