@@ -236,8 +236,29 @@ export function TaskMIS({ user }: TaskMISProps) {
     priorityFilter !== 'all' || assignedToFilter || statusFilter !== 'all' ||
     assignmentStatusFilter !== 'all';
 
-  const completedTasks = tasks.filter(t => isFinishedTask(t.status));
-  const inProgressTasks = tasks.filter(t => t.status === TASK_STATUS.inProgress);
+  /*
+   * The search box and filter panel narrow everything on the screen — the five
+   * cards as well as the table. The cards used to count the whole list while
+   * only the table shrank, so typing a client's name left "Pending 42" standing
+   * over a table of three rows. Now the cards answer the question that was
+   * asked: of the tasks matching this filter, how many are pending, completed…
+   */
+  const q = search.trim().toLowerCase();
+  const matchesFilters = (t: Task) =>
+    (!q || [
+      t.client, t.task, t.category, t.assignedTo, t.priority, statusLabel(t.status), t.comments,
+    ].some(v => (v || '').toString().toLowerCase().includes(q)))
+    && (!clientFilter || t.client.toLowerCase().includes(clientFilter.toLowerCase()))
+    && (!taskFilter || t.task.toLowerCase().includes(taskFilter.toLowerCase()))
+    && (categoryFilter === 'all' || t.category === categoryFilter)
+    && (priorityFilter === 'all' || t.priority === priorityFilter)
+    && (!assignedToFilter || t.assignedTo.toLowerCase().includes(assignedToFilter.toLowerCase()))
+    && (statusFilter === 'all' || statusLabel(t.status) === statusFilter)
+    && (assignmentStatusFilter === 'all' || (t.assignmentStatus || 'Accepted') === assignmentStatusFilter);
+  const narrowed = tasks.filter(matchesFilters);
+
+  const completedTasks = narrowed.filter(t => isFinishedTask(t.status));
+  const inProgressTasks = narrowed.filter(t => t.status === TASK_STATUS.inProgress);
   /*
    * Open work that nobody has started.
    *
@@ -246,27 +267,14 @@ export function TaskMIS({ user }: TaskMISProps) {
    * is untouched, and how much is actually being worked on. The two together
    * still make up the open total, so nothing is lost from the count.
    */
-  const pendingTasks = tasks.filter(t => isOpenTask(t.status) && t.status !== TASK_STATUS.inProgress);
-  const pendingAcceptanceTasks = tasks.filter(t => t.assignmentStatus === 'Pending Acceptance');
+  const pendingTasks = narrowed.filter(t => isOpenTask(t.status) && t.status !== TASK_STATUS.inProgress);
+  const pendingAcceptanceTasks = narrowed.filter(t => t.assignmentStatus === 'Pending Acceptance');
 
-  const baseList =
+  const filtered =
     filterTab === 'completed' ? completedTasks :
     filterTab === 'pending-acceptance' ? pendingAcceptanceTasks :
     filterTab === 'in-progress' ? inProgressTasks :
-    filterTab === 'pending' ? pendingTasks : tasks;
-
-  const q = search.trim().toLowerCase();
-  const filtered = baseList
-    .filter(t => !q || [
-      t.client, t.task, t.category, t.assignedTo, t.priority, statusLabel(t.status), t.comments,
-    ].some(v => (v || '').toString().toLowerCase().includes(q)))
-    .filter(t => !clientFilter || t.client.toLowerCase().includes(clientFilter.toLowerCase()))
-    .filter(t => !taskFilter || t.task.toLowerCase().includes(taskFilter.toLowerCase()))
-    .filter(t => categoryFilter === 'all' || t.category === categoryFilter)
-    .filter(t => priorityFilter === 'all' || t.priority === priorityFilter)
-    .filter(t => !assignedToFilter || t.assignedTo.toLowerCase().includes(assignedToFilter.toLowerCase()))
-    .filter(t => statusFilter === 'all' || statusLabel(t.status) === statusFilter)
-    .filter(t => assignmentStatusFilter === 'all' || (t.assignmentStatus || 'Accepted') === assignmentStatusFilter);
+    filterTab === 'pending' ? pendingTasks : narrowed;
 
   /**
    * Text columns compare through the shared collator rather than `<`, so
@@ -303,7 +311,7 @@ export function TaskMIS({ user }: TaskMISProps) {
   const uniqueStatuses = sortText(Array.from(new Set(tasks.map(t => statusLabel(t.status)))));
 
   const stats = [
-    { label: 'Total', val: tasks.length, tab: 'all' as const, dot: NAVY },
+    { label: 'Total', val: narrowed.length, tab: 'all' as const, dot: NAVY },
     { label: 'Pending', val: pendingTasks.length, tab: 'pending' as const, dot: '#f59e0b' },
     { label: 'In Progress', val: inProgressTasks.length, tab: 'in-progress' as const, dot: '#7c3aed' },
     { label: 'Completed', val: completedTasks.length, tab: 'completed' as const, dot: '#4ea72e' },

@@ -112,6 +112,7 @@ export function Sidebar({ activeRole, onRoleChange, user, onLogout, isMobileOpen
       { label: 'Dashboard', id: 'dashboard' },
       { label: 'Tasks', id: 'tasks' },
       { label: 'Team', id: 'team' },
+      ...(hasDocsManagerAccess ? [{ label: 'Docs Manager', id: 'docs-manager' }] : []),
       ...deskItems,
       { label: 'Inquiries', id: 'inquiries' },
       { label: 'Core Approvals', id: 'approvals' },
