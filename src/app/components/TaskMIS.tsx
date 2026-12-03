@@ -96,7 +96,7 @@ export function TaskMIS({ user }: TaskMISProps) {
    * year goes on. Clicking the Pending tile again clears back to Total for
    * anyone who does want the whole book.
    */
-  const [filterTab, setFilterTab] = useState<'all' | 'completed' | 'pending' | 'in-progress' | 'pending-acceptance'>('pending');
+  const [filterTab, setFilterTab] = useState<'all' | 'completed' | 'pending' | 'in-progress' | 'approval-billing' | 'pending-acceptance'>('pending');
   const [showReassignModal, setShowReassignModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showCreateTask, setShowCreateTask] = useState(false);
@@ -267,13 +267,25 @@ export function TaskMIS({ user }: TaskMISProps) {
    * is untouched, and how much is actually being worked on. The two together
    * still make up the open total, so nothing is lost from the count.
    */
-  const pendingTasks = narrowed.filter(t => isOpenTask(t.status) && t.status !== TASK_STATUS.inProgress);
+  /*
+   * Work that is done but waiting on a partner's signature or an invoice. Kept
+   * apart from Pending: once a task has been through In Progress and is sitting
+   * at an approval or billing gate, counting it as "pending" sent it back to the
+   * start of the board and made the untouched pile look bigger than it was.
+   */
+  const AWAITING_STATUSES: string[] = [
+    TASK_STATUS.pendingNewTaskApproval, TASK_STATUS.pendingCompletionApproval, TASK_STATUS.pendingForBilling,
+  ];
+  const awaitingTasks = narrowed.filter(t => AWAITING_STATUSES.includes(t.status));
+  const pendingTasks = narrowed.filter(t =>
+    isOpenTask(t.status) && t.status !== TASK_STATUS.inProgress && !AWAITING_STATUSES.includes(t.status));
   const pendingAcceptanceTasks = narrowed.filter(t => t.assignmentStatus === 'Pending Acceptance');
 
   const filtered =
     filterTab === 'completed' ? completedTasks :
     filterTab === 'pending-acceptance' ? pendingAcceptanceTasks :
     filterTab === 'in-progress' ? inProgressTasks :
+    filterTab === 'approval-billing' ? awaitingTasks :
     filterTab === 'pending' ? pendingTasks : narrowed;
 
   /**
@@ -314,6 +326,7 @@ export function TaskMIS({ user }: TaskMISProps) {
     { label: 'Total', val: narrowed.length, tab: 'all' as const, dot: NAVY },
     { label: 'Pending', val: pendingTasks.length, tab: 'pending' as const, dot: '#f59e0b' },
     { label: 'In Progress', val: inProgressTasks.length, tab: 'in-progress' as const, dot: '#7c3aed' },
+    { label: 'Approval & Billing', val: awaitingTasks.length, tab: 'approval-billing' as const, dot: '#d97706' },
     { label: 'Completed', val: completedTasks.length, tab: 'completed' as const, dot: '#4ea72e' },
     { label: 'For Acceptance', val: pendingAcceptanceTasks.length, tab: 'pending-acceptance' as const, dot: '#3b82f6' },
   ];
@@ -456,7 +469,7 @@ export function TaskMIS({ user }: TaskMISProps) {
       </div>
 
       {/* Stat tiles */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {stats.map(s => {
           const active = filterTab === s.tab;
           return (
