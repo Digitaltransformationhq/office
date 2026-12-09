@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:web": "vite build --config vite.config.ts",
-    "sync": "npm run build:web && cap sync",
+    "sync": "cap sync",
     "android": "cap open android",
     "ios": "cap open ios"
   },

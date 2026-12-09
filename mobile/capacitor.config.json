@@ -1,7 +1,11 @@
 {
   "appId": "com.kaps.office.mobile",
   "appName": "KAPS & Co Office",
-  "webDir": "www",
+  "webDir": "shell",
+  "server": {
+    "url": "https://office.kapsca.in",
+    "errorPath": "offline.html"
+  },
   "plugins": {
     "PushNotifications": {
       "presentationOptions": ["badge", "sound", "alert"]

@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import path from 'path'
+import { existsSync } from 'fs'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 
@@ -24,6 +25,12 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  define: {
+    // Android push needs Firebase (google-services.json). Native app code only.
+    __ANDROID_PUSH_CONFIGURED__: JSON.stringify(
+      existsSync(path.resolve(__dirname, 'mobile/android/app/google-services.json')),
+    ),
+  },
   resolve: {
     alias: {
       // Alias @ to the src directory

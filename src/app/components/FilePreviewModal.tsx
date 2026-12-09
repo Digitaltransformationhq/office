@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronLeft, ChevronRight, Download, ExternalLink, FileWarning, Loader2, X,
@@ -9,6 +9,12 @@ import { categoryLabel, formatBytes, formatUploadedAt } from '../utils/clientUpl
 import { StatusPill, TypeBadge, WorkflowButtons, fileKind } from './clientUploadBits';
 
 const NAVY = '#1b365d';
+
+// Android's WebView (the mobile app) and phone browsers can't show a PDF in the
+// page, only download it; there pdf.js draws the pages. It is large, so it is
+// loaded only then. Desktop browsers report a viewer of their own and use it.
+const PdfPages = lazy(() => import('./PdfPages').then(m => ({ default: m.PdfPages })));
+const wantsPdfRenderer = () => Boolean((window as any).Capacitor?.isNativePlatform?.()) || (navigator as any).pdfViewerEnabled !== true;
 
 /**
  * A client's file opened on the page, not in a new tab, with what staff do to
@@ -28,7 +34,7 @@ export function FilePreviewModal({ files, startId, onClose, onChanged }: {
   const { showError } = useToast();
   const [index, setIndex] = useState(() => Math.max(0, files.findIndex(f => f.id === startId)));
   const file = files[index];
-  const [preview, setPreview] = useState<{ url: string; signedUrl: string; csv?: string[][] } | null>(null);
+  const [preview, setPreview] = useState<{ url: string; signedUrl: string; csv?: string[][]; pdf?: ArrayBuffer } | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,6 +67,12 @@ export function FilePreviewModal({ files, startId, onClose, onChanged }: {
         } else {
           // Typed explicitly so the browser renders rather than downloads it.
           const blob = await res.blob();
+          if (kind === 'pdf' && wantsPdfRenderer()) {
+            const pdf = await blob.arrayBuffer();
+            if (!cancelled) setPreview({ url: '', signedUrl: signed.data.url, pdf });
+            if (!cancelled) setLoading(false);
+            return;
+          }
           const typed = kind === 'pdf' ? new Blob([blob], { type: 'application/pdf' }) : blob;
           objectUrl = URL.createObjectURL(typed);
           if (!cancelled) setPreview({ url: objectUrl, signedUrl: signed.data.url });
@@ -114,8 +126,15 @@ export function FilePreviewModal({ files, startId, onClose, onChanged }: {
 
   const download = async () => {
     const result = await clientUploadsAPI.fileUrl(file.id, true);
-    if (result.success && result.data) window.location.href = result.data.url;
-    else showError(result.error || 'Could not download the file.');
+    if (!result.success || !result.data) { showError(result.error || 'Could not download the file.'); return; }
+    // A download link, which the mobile app hands to the phone's share sheet.
+    const link = document.createElement('a');
+    link.href = result.data.url;
+    link.download = file.fileName;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   };
 
   const isQuery = file.status === 'Query raised';
@@ -158,6 +177,10 @@ export function FilePreviewModal({ files, startId, onClose, onChanged }: {
               <p className="mt-2 text-sm font-semibold text-red-700">This file could not be opened here.</p>
               <button type="button" onClick={download} className="mt-3 rounded-full bg-[#1b365d] px-4 py-2 text-xs font-semibold text-white">Download it instead</button>
             </Centered>
+          ) : kind === 'pdf' && preview?.pdf ? (
+            <Suspense fallback={<Centered><Loader2 size={28} className="animate-spin text-muted-foreground" /></Centered>}>
+              <PdfPages data={preview.pdf} />
+            </Suspense>
           ) : kind === 'pdf' && preview?.url ? (
             <iframe src={preview.url} title={file.fileName} className="h-full w-full border-0 bg-white" />
           ) : kind === 'image' && preview?.url ? (

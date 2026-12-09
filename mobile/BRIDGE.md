@@ -1,6 +1,6 @@
 # Mobile bridge behavior and limits
 
-The mobile entry installs `src/bridge.ts` only on Capacitor native platforms. The existing web application is not modified. Android's system Back button uses the web application's browser history, then offers to exit at its root. The native WebView supplies the file picker for the existing GST workbook import; a real device must confirm the formats and provider apps available.
+The web app's entry (`src/main.tsx`) loads `src/app/native/` (bridge, push, mobile CSS) only on Capacitor native platforms; browsers never load it. Android's system Back button uses the web application's browser history, then offers to exit at its root. The native WebView supplies the file picker for the existing GST workbook import; a real device must confirm the formats and provider apps available.
 
 CSV and Excel exports made through browser Blob links are captured before their object URLs are revoked, placed in the app's private cache, and offered to the system share sheet so the user can save or open them. An explicit HTTP(S) download link is fetched and shared; a direct HTTPS `.pdf` link is similarly offered to the share sheet, falling back to a browser when the server blocks the fetch. Downloads depend on network availability, cross-origin policy, and any server authentication. Cached exports may contain sensitive data and remain until the operating system clears app cache; they are shared only with the recipient selected by the user. The bridge does not implement an automatic public Downloads folder.
 

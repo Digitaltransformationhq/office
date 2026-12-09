@@ -42,7 +42,7 @@ const context = {
   window: { open: () => { calls.popup = true; }, alert: () => { calls.alert = true; }, confirm: () => true, history: { back: () => { calls.back = true; } } },
   fetch: async () => ({ ok: true, blob: async () => new Blob(['pdf']) }),
 };
-const compiled = transformSync(fs.readFileSync('src/bridge.ts', 'utf8'), { loader: 'ts', format: 'cjs' }).code;
+const compiled = transformSync(fs.readFileSync('../src/app/native/bridge.ts', 'utf8'), { loader: 'ts', format: 'cjs' }).code;
 vm.runInNewContext(compiled, context);
 const settle = () => new Promise(resolve => setImmediate(resolve));
 

@@ -1,6 +1,8 @@
 # KAPS & Co Office mobile project
 
-This is a separate Capacitor project that builds the existing React application into a native WebView. It shares the web app's source, business logic, accounts, and backend. The mobile build reads the parent project but writes only to `mobile/www` and the native projects in this directory. It does not change the deployed website or database.
+This Capacitor project wraps the live website, https://office.kapsca.in, in a native WebView (`server.url` in `capacitor.config.json`). The app shows whatever is deployed: a push to `main` reaches the app as soon as Vercel finishes, with no app rebuild. Rebuild the APK only when the native side changes (plugins, icons, `capacitor.config.json`, Android/iOS code).
+
+The native adapter (Back button, file sharing, external links, printing, push) lives in the web app at `src/app/native/` and is loaded by `src/main.tsx` only when Capacitor's native bridge is present, so browsers never load it. `shell/` holds the local fallback pages; `shell/offline.html` is shown when the site cannot be reached. Because the app's origin is the live site, staff sign in once inside the app.
 
 The mobile adapter covers native back navigation, exported-file sharing, external links and Android page printing. See [BRIDGE.md](BRIDGE.md) for behavior and important limitations, and [AUDIT.md](AUDIT.md) for the feature and backend review. The existing in-app password reset flow is reused.
 
@@ -12,12 +14,12 @@ From the project root, install the existing web dependencies if necessary. Then 
 
 ```sh
 npm install
-npm run sync
+npm run sync   # cap sync: copies shell/ and the config into the native projects
 ```
 
 Android printing is registered in the included `MainActivity.java`. Its plugin source is `android/app/src/main/java/com/kaps/office/mobile/MobilePrintPlugin.java`.
 
-Run `npm run sync` after changing shared web code or the mobile adapter. Open Android Studio with `npm run android`, or Xcode on a Mac with `npm run ios`. In Android Studio, build a debug APK with **Build > Build Bundle(s) / APK(s) > Build APK(s)**, or use the Gradle wrapper in `android` with `assembleDebug`. The debug APK is for testing only.
+Run `npm run sync` after changing `capacitor.config.json`, `shell/` or native plugins. Web and adapter changes only need a deploy of the website. Open Android Studio with `npm run android`, or Xcode on a Mac with `npm run ios`. In Android Studio, build a debug APK with **Build > Build Bundle(s) / APK(s) > Build APK(s)**, or use the Gradle wrapper in `android` with `assembleDebug`. The debug APK is for testing only.
 
 ## Before release
 
