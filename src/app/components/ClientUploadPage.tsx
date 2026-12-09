@@ -7,6 +7,7 @@ import {
   type UploadCategory,
 } from '../utils/clientUploads';
 import { sortByText } from '../utils/sorting';
+import { InsetSelect } from './InsetSelect';
 
 /**
  * The page a client opens from their private link: /upload/<token>.
@@ -151,14 +152,15 @@ export function ClientUploadPage({ token }: { token: string }) {
               title={periodLabelLong(p)} hint={i === 0 ? 'Last month' : 'This month'} />
           ))}
         </div>
-        <select
+        <InsetSelect
+          wrapperClassName="mt-2"
           value={period && earlierMonths.includes(period) ? period : ''}
           onChange={e => e.target.value && setPeriod(e.target.value)}
-          className="mt-2 w-full rounded-xl border border-[#E7EDF4] bg-white px-3 py-2.5 text-sm text-foreground"
+          className="rounded-xl border border-[#E7EDF4] bg-white py-2.5 pl-3 text-sm text-foreground"
         >
           <option value="">An earlier month…</option>
           {earlierMonths.map(p => <option key={p} value={p}>{periodLabelLong(p)}</option>)}
-        </select>
+        </InsetSelect>
       </Step>
 
       {/* 2. Type */}

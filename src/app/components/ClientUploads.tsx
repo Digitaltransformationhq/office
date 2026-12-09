@@ -6,6 +6,7 @@ import {
 import { useLiveData } from '../hooks/useLiveData';
 import { useToast } from './Toast';
 import { ClientUploadFileList } from './ClientUploadFileList';
+import { InsetSelect } from './InsetSelect';
 import { sortByText } from '../utils/sorting';
 import {
   UPLOAD_CATEGORIES, monthKey, indiaDayOfMonth, shiftPeriod, periodLabel, periodLabelLong,
@@ -186,14 +187,14 @@ function Inbox() {
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search client"
             className="w-full rounded-lg border border-[#E7EDF4] py-2 pl-9 pr-3 text-sm" />
         </div>
-        <select value={filter} onChange={e => setFilter(e.target.value as Filter)} className="rounded-lg border border-[#E7EDF4] px-3 py-2 text-sm">
+        <InsetSelect value={filter} onChange={e => setFilter(e.target.value as Filter)} wrapperClassName="sm:w-64" className="rounded-lg border border-[#E7EDF4] bg-white py-2 pl-3 text-sm">
           <option value="">All clients</option>
           <option value="new">Has new files</option>
           <option value="waiting">Past cut-off, not confirmed</option>
           <option value="confirmed">Client confirmed all sent</option>
           <option value="closed">Closed</option>
           <option value="nothing">Nothing received</option>
-        </select>
+        </InsetSelect>
       </div>
 
       {loading ? (
@@ -211,48 +212,64 @@ function Inbox() {
             const counts = UPLOAD_CATEGORIES
               .map(c => ({ label: c.label, n: r.files.filter(f => f.category === c.id).length }))
               .filter(c => c.n);
+            const done = r.files.filter(f => f.status === 'Processed').length;
+            const queries = r.files.filter(f => f.status === 'Query raised').length;
+            const pct = r.files.length ? Math.round((done / r.files.length) * 100) : 0;
+            const allDone = r.files.length > 0 && done === r.files.length;
             return (
-              <div key={r.client.id} className="overflow-hidden rounded-xl border border-[#E7EDF4] bg-white">
-                <button type="button" onClick={() => setOpenClient(isOpen ? null : r.client.id)}
-                  className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-[#F9FBFD]">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold" style={{ color: NAVY }}>{r.client.name}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {counts.length ? counts.map(c => `${c.label} ${c.n}`).join(' · ') : 'Nothing received'}
-                      {r.lastAt ? ` · last ${formatUploadedAt(r.lastAt)}` : ''}
+              <div key={r.client.id} className={`overflow-hidden rounded-xl border bg-white transition-shadow ${isOpen ? 'border-[#c9d6e6] shadow-[0_8px_30px_-18px_rgba(27,54,93,0.45)]' : 'border-[#E7EDF4]'}`}>
+                <button type="button" onClick={() => setOpenClient(isOpen ? null : r.client.id)} aria-expanded={isOpen}
+                  className="flex w-full flex-col gap-3 px-4 py-3.5 text-left hover:bg-[#F9FBFD] md:flex-row md:items-center">
+                  {/* Who, and what they sent */}
+                  <span className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white" style={{ backgroundColor: NAVY }}>
+                      {initials(r.client.name)}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold" style={{ color: NAVY }}>{r.client.name}</span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {counts.length ? counts.map(c => `${c.label} ${c.n}`).join(' · ') : 'Nothing received yet'}
+                        {r.lastAt ? ` · last ${formatUploadedAt(r.lastAt)}` : ''}
+                      </span>
                     </span>
                   </span>
-                  {r.newCount > 0 && (
-                    <span className="rounded-full bg-[#1b365d] px-2 py-0.5 text-[0.68rem] font-semibold text-white">{r.newCount} new</span>
-                  )}
-                  <span className={`rounded-md border px-2 py-0.5 text-[0.68rem] font-medium ${periodStatusColor(period, r.status)}`}>
-                    {periodStatusLabel(period, r.status)}
+
+                  {/* Where the work stands */}
+                  <span className="flex flex-wrap items-center gap-2 pl-12 md:pl-0">
+                    {r.files.length > 0 && (
+                      <span className="flex w-36 flex-col gap-1" title={`${done} of ${r.files.length} files processed`}>
+                        <span className={`text-[0.68rem] font-semibold ${allDone ? 'text-emerald-700' : 'text-muted-foreground'}`}>
+                          {allDone ? 'All processed' : `${done} of ${r.files.length} processed`}
+                        </span>
+                        <span className="h-1.5 overflow-hidden rounded-full bg-[#EEF2F7]">
+                          <span className="block h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+                        </span>
+                      </span>
+                    )}
+                    {r.newCount > 0 && (
+                      <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[0.68rem] font-semibold text-white">{r.newCount} to do</span>
+                    )}
+                    {queries > 0 && (
+                      <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[0.68rem] font-semibold text-white">{queries} waiting for client</span>
+                    )}
+                    <span className={`rounded-md border px-2 py-0.5 text-[0.68rem] font-semibold ${periodStatusColor(period, r.status)}`}>
+                      {periodStatusLabel(period, r.status)}
+                    </span>
+                    <ChevronDown size={18} className={`ml-auto shrink-0 text-muted-foreground transition-transform md:ml-1 ${isOpen ? 'rotate-180' : ''}`} />
                   </span>
-                  <ChevronDown size={16} className={`shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                 </button>
 
                 {isOpen && (
                   <div className="border-t border-[#F1F4F8] bg-[#FBFCFE]">
                     <ClientUploadFileList files={r.files} onChanged={replaceFile} />
-                    <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F4F8] px-4 py-3">
-                      {r.status === 'closed' ? (
-                        <button type="button" onClick={() => setMonthStatus(r.client.id, 'open')}
-                          className="rounded-full border border-[#E7EDF4] bg-white px-3 py-1.5 text-xs font-medium" style={{ color: NAVY }}>
-                          Reopen {periodLabel(period)}
-                        </button>
-                      ) : (
-                        <button type="button" onClick={() => setMonthStatus(r.client.id, 'closed')}
-                          className="rounded-full bg-[#1b365d] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#142a4a]">
-                          Close {periodLabel(period)} (work done / return filed)
-                        </button>
-                      )}
-                      {r.state?.closedByName && r.status === 'closed' && (
-                        <span className="text-xs text-muted-foreground">Closed by {r.state.closedByName}{r.state.closedAt ? `, ${formatUploadedAt(r.state.closedAt)}` : ''}</span>
-                      )}
-                      {r.status === 'client_confirmed' && r.state?.confirmedAt && (
-                        <span className="text-xs text-muted-foreground">Client confirmed on {formatUploadedAt(r.state.confirmedAt)}</span>
-                      )}
-                    </div>
+                    <MonthFooter
+                      period={period}
+                      status={r.status}
+                      state={r.state}
+                      allDone={allDone}
+                      pending={r.files.length - done}
+                      onSet={status => setMonthStatus(r.client.id, status)}
+                    />
                   </div>
                 )}
               </div>
@@ -260,6 +277,65 @@ function Inbox() {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+/** "Kinjal Pitroda" -> "KP"; one word -> its first two letters. */
+function initials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  return (words.length === 1 ? words[0].slice(0, 2) : words[0][0] + words[words.length - 1][0]).toUpperCase();
+}
+
+/**
+ * The bottom of an opened client: where the month stands, and closing it.
+ * Closing is the last step, so it is a quiet button until the work is done,
+ * and asks before closing over files nobody has processed.
+ */
+function MonthFooter({ period, status, state, allDone, pending, onSet }: {
+  period: string;
+  status: PeriodStatus;
+  state?: ClientUploadPeriod;
+  allDone: boolean;
+  pending: number;
+  onSet: (status: 'open' | 'closed') => void;
+}) {
+  if (status === 'closed') {
+    return (
+      <div className="flex flex-col gap-2 border-t border-[#F1F4F8] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs text-muted-foreground">
+          <span className="font-semibold text-slate-700">{periodLabelLong(period)} is closed</span>
+          {state?.closedByName ? ` by ${state.closedByName}` : ''}{state?.closedAt ? ` on ${formatUploadedAt(state.closedAt)}` : ''}.
+          {' '}Files sent now are marked Late.
+        </p>
+        <button type="button" onClick={() => onSet('open')}
+          className="self-start rounded-full border border-[#E7EDF4] bg-white px-3.5 py-1.5 text-xs font-semibold hover:bg-[#F4F6F9] sm:self-auto" style={{ color: NAVY }}>
+          Reopen month
+        </button>
+      </div>
+    );
+  }
+
+  const ready = allDone && status === 'client_confirmed';
+  const close = () => {
+    if (pending > 0 && !window.confirm(`${pending} ${pending === 1 ? 'file is' : 'files are'} not processed yet. Close ${periodLabelLong(period)} anyway?`)) return;
+    onSet('closed');
+  };
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-[#F1F4F8] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-xs text-muted-foreground">
+        {status === 'client_confirmed'
+          ? <><span className="font-semibold text-emerald-700">Client has sent everything</span>{state?.confirmedAt ? ` (confirmed ${formatUploadedAt(state.confirmedAt)})` : ''}. </>
+          : <><span className="font-semibold" style={{ color: NAVY }}>Client may still send more.</span> They are asked to confirm by {cutoffLabel(period)}. </>}
+        Close the month once the work is finished or the return is filed.
+      </p>
+      <button type="button" onClick={close}
+        className={`self-start whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors sm:self-auto ${ready ? 'bg-[#1b365d] text-white hover:bg-[#142a4a]' : 'border border-[#E7EDF4] bg-white hover:bg-[#F4F6F9]'}`}
+        style={ready ? undefined : { color: NAVY }}>
+        Close {periodLabel(period)}
+      </button>
     </div>
   );
 }
@@ -348,11 +424,11 @@ function UploadLinks() {
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search client"
             className="w-full rounded-lg border border-[#E7EDF4] py-2 pl-9 pr-3 text-sm" />
         </div>
-        <select value={filter} onChange={e => setFilter(e.target.value as typeof filter)} className="rounded-lg border border-[#E7EDF4] px-3 py-2 text-sm">
+        <InsetSelect value={filter} onChange={e => setFilter(e.target.value as typeof filter)} wrapperClassName="sm:w-64" className="rounded-lg border border-[#E7EDF4] bg-white py-2 pl-3 text-sm">
           <option value="">All clients</option>
           <option value="with">With a link</option>
           <option value="without">Without a link</option>
-        </select>
+        </InsetSelect>
       </div>
 
       {loading ? (
