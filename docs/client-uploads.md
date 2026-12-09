@@ -42,7 +42,7 @@ register logs papers handed over at the office and stores no files.
 
 ## Who sees what
 
-**For now, while it is tried out, only admin can open Client Uploads.** To open
+**For now, only admin, partners and directors can open Client Uploads.** To open
 it to more staff, add their roles to `CLIENT_UPLOADS_ROLES` in **both**
 `src/app/utils/roles.ts` and the edge function, then deploy both. Once opened:
 

@@ -6428,11 +6428,12 @@ async function clientForUploadToken(token: string) {
 }
 
 /**
- * Who may use Client Uploads while it is being tried out: admin only. To open it
- * to more staff, add their roles here AND to CLIENT_UPLOADS_ROLES in
- * src/app/utils/roles.ts. The per-client narrowing below still applies.
+ * Who may use Client Uploads: admin, partners and directors (who rank with
+ * partners). To open it to more staff, add their roles here AND to
+ * CLIENT_UPLOADS_ROLES in src/app/utils/roles.ts. The per-client narrowing
+ * below still applies.
  */
-const CLIENT_UPLOADS_ROLES = ['admin'];
+const CLIENT_UPLOADS_ROLES = ['admin', 'partner', 'director'];
 
 /** A signed-in member of staff allowed into Client Uploads, read from the database. */
 async function uploadStaff(c: any) {
