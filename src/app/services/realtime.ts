@@ -42,6 +42,8 @@ export type ChangeTopic =
   | 'document-movements'
   // The DSC register inside Docs Manager.
   | 'dsc-register'
+  // Files sent by clients through their upload link.
+  | 'client-uploads'
   // The client discussion log.
   | 'discussions';
 

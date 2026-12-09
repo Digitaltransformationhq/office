@@ -3,6 +3,7 @@ import { X, Building2, Pencil, MessageSquare, ChevronLeft, ChevronRight } from '
 import { NAVY, rupees, overlayCls, panelCls } from './clientModalUI';
 import { statusColor, statusLabel, isFinishedTask } from '../utils/taskStatus';
 import { sortTasks } from '../utils/sorting';
+import { TaskClientUploads } from './TaskClientUploads';
 
 /**
  * Read-only view of one task, beside every other task for the same client.
@@ -217,6 +218,9 @@ function TaskDetail({ task, showBilling, canAct, onEdit, onOpenThread }: {
           <p className="whitespace-pre-wrap rounded-xl border border-[#E7EDF4] bg-[#F9FAFB] px-4 py-3 text-sm text-foreground/80">{task.comments}</p>
         </>
       )}
+
+      {/* Shown to those who may act on the task; the server narrows it further. */}
+      {canAct && task.client && <TaskClientUploads clientName={task.client} taskId={task.id} />}
     </div>
   );
 }

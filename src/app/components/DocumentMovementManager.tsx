@@ -79,7 +79,7 @@ export function DocumentMovementManager({ user }: DocumentMovementManagerProps) 
       setClients(sortByText(clientsResult.data || [], client => client.name));
       setMovements(movementsResult.data || []);
     } catch (error) {
-      if (!silent) showError(error instanceof Error ? error.message : 'Could not load Docs Manager.');
+      if (!silent) showError(error instanceof Error ? error.message : 'Could not load the Document Register.');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -162,12 +162,12 @@ export function DocumentMovementManager({ user }: DocumentMovementManagerProps) 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-[1.5rem] font-semibold tracking-tight" style={{ color: NAVY }}>Docs Manager</h1>
+        <h1 className="text-[1.5rem] font-semibold tracking-tight" style={{ color: NAVY }}>Document Register</h1>
         <p className="mt-0.5 text-sm text-muted-foreground">Record every client document received and released by the office · Managed by {user.name}</p>
       </div>
 
       {/* Same switch as the GST Compliance monthly / annual tabs. */}
-      <div role="tablist" aria-label="Docs Manager sections" className="flex gap-1 rounded-xl border border-[#E7EDF4] bg-white p-1">
+      <div role="tablist" aria-label="Document Register sections" className="flex gap-1 rounded-xl border border-[#E7EDF4] bg-white p-1">
         {([['movements', 'Document In / Out', 'Client documents received & released'], ['dsc', 'DSC Register', 'Digital signatures · expiry · passwords']] as const).map(([id, label, sub]) => (
           <button
             key={id}

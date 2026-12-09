@@ -499,6 +499,174 @@ export const documentMovementsAPI = {
 };
 
 // ============================================
+// CLIENT UPLOADS
+// ============================================
+// Clients send files through a private link; staff process them. Separate from
+// the Document Register above. Server: the CLIENT UPLOADS block of the edge
+// function; tables: supabase/migrations/20261209000000_add_client_uploads.sql.
+
+export interface ClientUploadFile {
+  id: string;
+  clientId: string;
+  period: string;
+  category: string;
+  fileName: string;
+  sizeBytes: number;
+  mimeType: string;
+  clientNote: string;
+  status: 'New' | 'Processed' | 'Query raised';
+  staffNote: string;
+  taskId: string | null;
+  isLate: boolean;
+  duplicateOf: string | null;
+  uploadedAt: string;
+  statusChangedByName: string;
+  statusChangedAt: string | null;
+}
+
+export interface ClientUploadPeriod {
+  clientId: string;
+  period: string;
+  status: 'open' | 'client_confirmed' | 'closed';
+  confirmedAt: string | null;
+  closedAt: string | null;
+  closedByName: string;
+}
+
+export interface ClientUploadLinkRow {
+  id: string;
+  name: string;
+  firmName: string;
+  status: string;
+  link: { token: string; active: boolean; createdAt: string; createdByName: string; lastUsedAt: string | null } | null;
+}
+
+/** What the client's own page sees: names of what they sent, never the files. */
+export interface PublicUploadPage {
+  clientName: string;
+  period: string;
+  periodStatus: 'open' | 'client_confirmed' | 'closed';
+  confirmedAt: string | null;
+  files: { fileName: string; category: string; sizeBytes: number; uploadedAt: string }[];
+}
+
+/** For the public page, which has no signed-in user. */
+export const publicUploadAPI = {
+  getPage: (token: string, period: string) =>
+    fetchAPI(`/client-upload/${encodeURIComponent(token)}?period=${encodeURIComponent(period)}`) as Promise<
+      { success: boolean; data?: PublicUploadPage; error?: string; code?: string }>,
+
+  /**
+   * Send one file: ask the server for a signed upload URL, put the file
+   * straight into storage, then tell the server it arrived.
+   */
+  uploadFile: async (token: string, file: File, meta: {
+    period: string; category: string; sha256: string | null; note: string; force?: boolean;
+  }): Promise<{ success: boolean; error?: string; code?: string }> => {
+    const start = await fetchAPI(`/client-upload/${encodeURIComponent(token)}/start`, {
+      method: 'POST',
+      body: JSON.stringify({
+        period: meta.period, category: meta.category, fileName: file.name,
+        sizeBytes: file.size, mimeType: file.type, sha256: meta.sha256, force: meta.force,
+      }),
+    });
+    if (!start.success) return start;
+
+    const path = String(start.data.path).split('/').map(encodeURIComponent).join('/');
+    const url = `https://${projectId}.supabase.co/storage/v1/object/upload/sign/client-uploads/${path}?token=${encodeURIComponent(start.data.token)}`;
+    // Sent the way supabase-js sends it: a form with the file under an empty name.
+    const form = new FormData();
+    form.append('cacheControl', '3600');
+    form.append('', file);
+    let put: Response;
+    try {
+      put = await fetch(url, { method: 'PUT', body: form, headers: { 'x-upsert': 'false' } });
+    } catch {
+      return { success: false, error: `${file.name}: the upload was interrupted. Check your internet and try again.` };
+    }
+    if (!put.ok) return { success: false, error: `${file.name}: the upload failed (HTTP ${put.status}). Please try again.` };
+
+    return fetchAPI(`/client-upload/${encodeURIComponent(token)}/finish`, {
+      method: 'POST',
+      body: JSON.stringify({
+        path: start.data.path, period: meta.period, category: meta.category, fileName: file.name,
+        sizeBytes: file.size, mimeType: file.type, sha256: meta.sha256, note: meta.note,
+      }),
+    });
+  },
+
+  confirmPeriod: (token: string, period: string) =>
+    fetchAPI(`/client-upload/${encodeURIComponent(token)}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ period }),
+    }),
+};
+
+export const clientUploadsAPI = {
+  /** The inbox for one month. */
+  getMonth: (period: string) => {
+    const query = actorParam();
+    return fetchAPI(`/client-uploads${query}${query ? '&' : '?'}period=${encodeURIComponent(period)}`) as Promise<{
+      success: boolean; error?: string;
+      data?: {
+        period: string;
+        uploads: ClientUploadFile[];
+        periods: ClientUploadPeriod[];
+        clients: { id: string; name: string; hasLink: boolean }[];
+        newByPeriod: Record<string, number>;
+      };
+    }>;
+  },
+
+  /** Everything one client has sent, by the client's name as tasks store it. */
+  getForClient: (clientName: string) => {
+    const query = actorParam();
+    return fetchAPI(`/client-uploads/for-client${query}${query ? '&' : '?'}name=${encodeURIComponent(clientName)}`) as Promise<{
+      success: boolean; error?: string;
+      data?: { clientIds: string[]; uploads: ClientUploadFile[]; periods: ClientUploadPeriod[] };
+    }>;
+  },
+
+  /** A short-lived link to view (or download) one file. */
+  fileUrl: (id: string, download = false) => {
+    const query = actorParam();
+    return fetchAPI(`/client-uploads/${encodeURIComponent(id)}/file${query}${download ? `${query ? '&' : '?'}download=1` : ''}`) as Promise<{
+      success: boolean; error?: string; data?: { url: string };
+    }>;
+  },
+
+  update: (id: string, changes: Partial<{ status: string; staffNote: string; taskId: string | null }>) =>
+    fetchAPI(`/client-uploads/${encodeURIComponent(id)}${actorParam()}`, {
+      method: 'PUT',
+      body: JSON.stringify(changes),
+    }),
+
+  /** Close a month (e.g. the return is filed) or reopen it. */
+  setPeriodStatus: (clientId: string, period: string, status: 'open' | 'closed') =>
+    fetchAPI(`/client-upload-periods${actorParam()}`, {
+      method: 'PUT',
+      body: JSON.stringify({ clientId, period, status }),
+    }),
+
+  getLinks: () => fetchAPI(`/client-upload-links${actorParam()}`) as Promise<{
+    success: boolean; error?: string; data?: { canManage: boolean; clients: ClientUploadLinkRow[] };
+  }>,
+
+  /** Creates the client's link, or with `regenerate` replaces it (partners and admin). */
+  createLink: (clientId: string, regenerate = false) =>
+    fetchAPI(`/client-upload-links${actorParam()}`, {
+      method: 'POST',
+      body: JSON.stringify({ clientId, regenerate }),
+    }) as Promise<{ success: boolean; error?: string; data?: { token: string; active: boolean } }>,
+
+  setLinkActive: (clientId: string, active: boolean) =>
+    fetchAPI(`/client-upload-links/${encodeURIComponent(clientId)}${actorParam()}`, {
+      method: 'PUT',
+      body: JSON.stringify({ active }),
+    }),
+};
+
+// ============================================
 // DSC REGISTER (inside Docs Manager)
 // ============================================
 // Table: supabase/sql/add-dsc-register.sql. The list never carries passwords;

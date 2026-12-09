@@ -5022,7 +5022,7 @@ app.get('/make-server-0abfa7cf/document-movements', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
 
     // The screen needs only the latest movements; the Excel export asks for
@@ -5053,7 +5053,7 @@ app.get('/make-server-0abfa7cf/document-movements/client/:clientId', async (c) =
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
 
     const { data, error } = await supabase
@@ -5073,7 +5073,7 @@ app.post('/make-server-0abfa7cf/document-movements', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
 
     const body = await c.req.json();
@@ -5152,7 +5152,7 @@ app.delete('/make-server-0abfa7cf/document-movements/:id', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
     const id = Number(c.req.param('id'));
     if (!Number.isSafeInteger(id)) return c.json({ success: false, error: 'Entry not found' }, 404);
@@ -5209,7 +5209,7 @@ app.get('/make-server-0abfa7cf/dsc-register', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
     const [rows, movements] = await Promise.all([
       selectAll(() => supabase
@@ -5265,7 +5265,7 @@ app.post('/make-server-0abfa7cf/dsc-register', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
     const body = await c.req.json();
     const fields = dscFields(body);
@@ -5291,7 +5291,7 @@ app.put('/make-server-0abfa7cf/dsc-register/:id', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
     const body = await c.req.json();
     const fields = dscFields(body);
@@ -5326,7 +5326,7 @@ app.get('/make-server-0abfa7cf/dsc-register/:id/movements', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
     const { data, error } = await supabase
       .from('dsc_movements')
@@ -5346,7 +5346,7 @@ app.post('/make-server-0abfa7cf/dsc-register/:id/movements', async (c) => {
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
     const body = await c.req.json();
     const direction = String(body.direction || '').toUpperCase();
@@ -5387,7 +5387,7 @@ app.delete('/make-server-0abfa7cf/dsc-register/:id/movements/:movementId', async
   try {
     const actor = await activeActor(c.req.query('actedById'));
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
     const dscId = Number(c.req.param('id'));
     const movementId = Number(c.req.param('movementId'));
@@ -5416,7 +5416,7 @@ app.delete('/make-server-0abfa7cf/dsc-register/:id', async (c) => {
     const actor = await activeActor(c.req.query('actedById'));
     // Anyone who runs Docs Manager can remove a DSC entered by mistake.
     if (!canUseDocsManager(actor)) {
-      return c.json({ success: false, error: 'You do not have access to Docs Manager' }, 403);
+      return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
     const { error } = await supabase.from('dsc_register').delete().eq('id', c.req.param('id'));
     if (error) throw error;
@@ -6350,6 +6350,666 @@ app.delete('/make-server-0abfa7cf/billing-records/:recordId', async (c) => {
   } catch (error) {
     console.log('Error deleting billing record:', error);
     return c.json({ success: false, error: 'Failed to delete billing record' }, 500);
+  }
+});
+
+// ============================================
+// CLIENT UPLOADS
+// ============================================
+// Clients send invoices and other documents through a private link
+// (/upload/<token>); staff see them in Client Uploads and on the client's
+// tasks. Tables and bucket: supabase/migrations/20261209000000_add_client_uploads.sql.
+// Separate from the Document Register above, which stores no files.
+//
+// Files go straight from the browser to the private bucket on a signed upload
+// URL issued here, so they never pass through this function. Staff open them
+// on short-lived signed URLs, after the access check.
+//
+// Who sees what: partners, directors and admin see every client. Other staff
+// see the clients they have (or had) a task for.
+
+const UPLOAD_BUCKET = 'client-uploads';
+const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+// Must match UPLOAD_EXTENSIONS in src/app/utils/clientUploads.ts.
+const UPLOAD_EXTENSIONS = ['csv', 'doc', 'docx', 'heic', 'heif', 'jpeg', 'jpg', 'pdf', 'png', 'webp', 'xls', 'xlsx', 'zip'];
+const UPLOAD_CATEGORIES = ['sales', 'purchase', 'bank', 'expense', 'other'];
+const UPLOAD_CATEGORY_LABELS: Record<string, string> = {
+  sales: 'Sales invoices', purchase: 'Purchase invoices', bank: 'Bank statements',
+  expense: 'Expense bills', other: 'Other documents',
+};
+const UPLOAD_STATUSES = ['New', 'Processed', 'Query raised'];
+const UPLOAD_PERIOD_RE = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
+const UPLOAD_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** YYYY-MM in India, `offset` months from now. */
+function indiaMonth(offset = 0): string {
+  const now = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+const periodLabel = (period: string) =>
+  `${UPLOAD_MONTHS[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`;
+
+/** A client may file against this month or any of the twelve before it. */
+const clientMayUsePeriod = (period: string) =>
+  UPLOAD_PERIOD_RE.test(period) && period <= indiaMonth(0) && period >= indiaMonth(-12);
+
+/** Storage keys accept a narrow character set; client ids carry a colon. */
+const storageSafe = (value: string) => value.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 120) || 'file';
+
+const fileExtension = (name: string) => (name.split('.').pop() || '').toLowerCase();
+
+/** For ilike: match the whole string literally, case-insensitively. */
+const ilikeExact = (value: string) => value.trim().replace(/[\\%_]/g, m => `\\${m}`);
+
+function newUploadToken(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return b64url(bytes);
+}
+
+/** The client behind an upload link, or null when the link is unknown or switched off. */
+async function clientForUploadToken(token: string) {
+  if (!token || token.length < 20) return null;
+  const { data: link } = await supabase.from('client_upload_links')
+    .select('client_id, active').eq('token', token).maybeSingle();
+  if (!link?.active) return null;
+  const { data: client } = await supabase.from('clients')
+    .select('id, name').eq('id', link.client_id).maybeSingle();
+  return client || null;
+}
+
+/** A signed-in staff member (never a client login), read from the database. */
+async function uploadStaff(c: any) {
+  const actor = await activeActor(c.req.query('actedById'));
+  if (!actor || String(actor.role || '').trim().toLowerCase() === 'client') return null;
+  return actor;
+}
+
+/** Client ids this staff member may see; null means every client. */
+async function uploadClientScope(actor: any): Promise<Set<string> | null> {
+  if (isPrivileged(actor.role)) return null;
+  const tasks = await selectAll<any>(() => supabase.from('tasks')
+    .select('id, client').eq('assigned_to_id', actor.id).order('id'));
+  const names = new Set(tasks.map(t => String(t.client || '').trim().toLowerCase()).filter(Boolean));
+  if (!names.size) return new Set();
+  const clients = await selectAll<any>(() => supabase.from('clients').select('id, name').order('id'));
+  return new Set(clients.filter(cl => names.has(String(cl.name || '').trim().toLowerCase())).map(cl => cl.id));
+}
+
+const inScope = (scope: Set<string> | null, clientId: string) => scope === null || scope.has(clientId);
+
+/** Rows of `table` whose `column` is in `values`, fetched in chunks to keep URLs short. */
+async function selectIn<T = any>(table: string, columns: string, column: string, values: string[]): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < values.length; i += 150) {
+    const { data, error } = await supabase.from(table).select(columns).in(column, values.slice(i, i + 150));
+    if (error) throw error;
+    out.push(...(data || []));
+  }
+  return out;
+}
+
+/**
+ * Who hears about a client's uploads: whoever holds an open task for the
+ * client; failing that, the partners and admin, so nothing lands unseen.
+ */
+async function uploadRecipients(clientName: string): Promise<string[]> {
+  const { data } = await supabase.from('tasks')
+    .select('assigned_to_id, status').ilike('client', ilikeExact(clientName));
+  const ids = new Set((data || [])
+    .filter((t: any) => t.assigned_to_id && !['Completed', 'Billed'].includes(t.status))
+    .map((t: any) => String(t.assigned_to_id)));
+  if (ids.size) return [...ids];
+  const { data: partners } = await supabase.from('users').select('id')
+    .in('role', ['admin', 'partner', 'director', 'Admin', 'Partner', 'Director']).eq('status', 'Active');
+  return (partners || []).map((u: any) => u.id);
+}
+
+/**
+ * One notification per person per client, kept up to date, rather than one per
+ * file: a client sending twenty invoices should not ring twenty times. Once the
+ * person has read it, the next upload starts a fresh one.
+ */
+async function notifyNewUploads(client: { id: string; name: string }) {
+  try {
+    const { count } = await supabase.from('client_uploads')
+      .select('id', { count: 'exact', head: true }).eq('client_id', client.id).eq('status', 'New');
+    const n = count || 0;
+    const title = `New documents from ${client.name}`;
+    const message = `${n} new ${n === 1 ? 'file is' : 'files are'} waiting in Client Uploads.`;
+    for (const userId of await uploadRecipients(client.name)) {
+      const { data: existing } = await supabase.from('notifications').select('id')
+        .eq('user_id', userId).eq('type', 'client-upload').eq('title', title).eq('is_read', false).limit(1);
+      if (existing?.length) {
+        await supabase.from('notifications').update({ message }).eq('id', existing[0].id);
+      } else {
+        await notifyUser(userId, 'client-upload', title, message, { tag: `client-upload-${client.id}` });
+      }
+    }
+    await broadcastChange('notifications');
+  } catch (e) {
+    console.log('notifyNewUploads failed:', e);
+  }
+}
+
+function uploadRowForClient(row: any) {
+  return {
+    fileName: row.file_name,
+    category: row.category,
+    sizeBytes: row.size_bytes,
+    uploadedAt: row.uploaded_at,
+  };
+}
+
+// ---- Public: the client's upload page --------------------------------------
+// No login: the token in the link is the credential. Nothing here returns a
+// file, only the names of what the client has already sent.
+
+app.get('/make-server-0abfa7cf/client-upload/:token', async (c) => {
+  try {
+    const client = await clientForUploadToken(c.req.param('token'));
+    if (!client) return c.json({ success: false, code: 'LINK_INVALID', error: 'This upload link is not valid or has been switched off. Please ask the office for a new link.' }, 404);
+
+    const period = String(c.req.query('period') || indiaMonth(0));
+    if (!clientMayUsePeriod(period)) return c.json({ success: false, error: 'Choose a month from the last year.' }, 400);
+
+    const [{ data: files, error }, { data: state }] = await Promise.all([
+      supabase.from('client_uploads').select('file_name, category, size_bytes, uploaded_at')
+        .eq('client_id', client.id).eq('period', period).order('uploaded_at', { ascending: false }),
+      supabase.from('client_upload_periods').select('status, confirmed_at')
+        .eq('client_id', client.id).eq('period', period).maybeSingle(),
+    ]);
+    if (error) throw error;
+
+    return c.json({
+      success: true,
+      data: {
+        clientName: client.name,
+        period,
+        periodStatus: state?.status || 'open',
+        confirmedAt: state?.confirmed_at || null,
+        files: (files || []).map(uploadRowForClient),
+      },
+    });
+  } catch (error) {
+    console.log('Error reading client upload page:', error);
+    return c.json({ success: false, error: 'Something went wrong. Please try again.' }, 500);
+  }
+});
+
+// Step 1 of a file: check it, then hand back a one-time signed upload URL.
+app.post('/make-server-0abfa7cf/client-upload/:token/start', async (c) => {
+  try {
+    const client = await clientForUploadToken(c.req.param('token'));
+    if (!client) return c.json({ success: false, code: 'LINK_INVALID', error: 'This upload link is not valid or has been switched off.' }, 404);
+
+    const body = await c.req.json();
+    const period = String(body.period || '');
+    const category = String(body.category || '');
+    const fileName = String(body.fileName || '').trim();
+    const sizeBytes = Number(body.sizeBytes || 0);
+    const sha256 = typeof body.sha256 === 'string' && /^[a-f0-9]{64}$/.test(body.sha256) ? body.sha256 : null;
+
+    if (!clientMayUsePeriod(period)) return c.json({ success: false, error: 'Choose a month from the last year.' }, 400);
+    if (!UPLOAD_CATEGORIES.includes(category)) return c.json({ success: false, error: 'Choose what kind of document this is.' }, 400);
+    if (!fileName) return c.json({ success: false, error: 'The file has no name.' }, 400);
+    if (!UPLOAD_EXTENSIONS.includes(fileExtension(fileName))) {
+      return c.json({ success: false, error: `${fileName}: this file type is not accepted. Send PDF, photos, Excel, Word, CSV or ZIP files.` }, 400);
+    }
+    if (!(sizeBytes > 0) || sizeBytes > UPLOAD_MAX_BYTES) {
+      return c.json({ success: false, error: `${fileName}: files must be under 25 MB.` }, 400);
+    }
+
+    if (sha256 && !body.force) {
+      const { data: same } = await supabase.from('client_uploads')
+        .select('file_name, period, uploaded_at').eq('client_id', client.id).eq('sha256', sha256)
+        .order('uploaded_at', { ascending: true }).limit(1);
+      if (same?.length) {
+        return c.json({
+          success: false,
+          code: 'DUPLICATE',
+          error: `${fileName} was already sent on ${new Date(same[0].uploaded_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })} (for ${periodLabel(same[0].period)}).`,
+        }, 409);
+      }
+    }
+
+    const suffix = newUploadToken().slice(0, 6);
+    const path = `${storageSafe(client.id)}/${period}/${category}/${Date.now()}-${suffix}-${storageSafe(fileName)}`;
+    const { data, error } = await supabase.storage.from(UPLOAD_BUCKET).createSignedUploadUrl(path);
+    if (error || !data) throw error || new Error('No signed upload URL');
+
+    return c.json({ success: true, data: { path: data.path || path, token: data.token } });
+  } catch (error) {
+    console.log('Error starting client upload:', error);
+    return c.json({ success: false, error: 'Could not start the upload. Please try again.' }, 500);
+  }
+});
+
+// Step 2: the file has reached storage; record it and tell the office.
+app.post('/make-server-0abfa7cf/client-upload/:token/finish', async (c) => {
+  try {
+    const client = await clientForUploadToken(c.req.param('token'));
+    if (!client) return c.json({ success: false, code: 'LINK_INVALID', error: 'This upload link is not valid or has been switched off.' }, 404);
+
+    const body = await c.req.json();
+    const period = String(body.period || '');
+    const category = String(body.category || '');
+    const path = String(body.path || '');
+    const fileName = String(body.fileName || '').trim().slice(0, 255);
+    const sha256 = typeof body.sha256 === 'string' && /^[a-f0-9]{64}$/.test(body.sha256) ? body.sha256 : null;
+
+    // The path must be one /start could have issued to this client.
+    if (!clientMayUsePeriod(period) || !UPLOAD_CATEGORIES.includes(category)
+      || !path.startsWith(`${storageSafe(client.id)}/${period}/${category}/`) || path.includes('..')) {
+      return c.json({ success: false, error: 'Invalid upload.' }, 400);
+    }
+
+    const { error: missing } = await supabase.storage.from(UPLOAD_BUCKET).createSignedUrl(path, 60);
+    if (missing) return c.json({ success: false, error: `${fileName} did not finish uploading. Please try again.` }, 400);
+
+    const [{ data: state }, { data: earlier }] = await Promise.all([
+      supabase.from('client_upload_periods').select('status')
+        .eq('client_id', client.id).eq('period', period).maybeSingle(),
+      sha256
+        ? supabase.from('client_uploads').select('id').eq('client_id', client.id).eq('sha256', sha256)
+          .order('uploaded_at', { ascending: true }).limit(1)
+        : Promise.resolve({ data: [] as any[] }),
+    ]);
+
+    const { data, error } = await supabase.from('client_uploads').insert({
+      client_id: client.id,
+      period,
+      category,
+      file_name: fileName || 'file',
+      storage_path: path,
+      size_bytes: Math.max(0, Math.round(Number(body.sizeBytes) || 0)),
+      mime_type: String(body.mimeType || '').slice(0, 120),
+      sha256,
+      client_note: String(body.note || '').trim().slice(0, 1000),
+      is_late: Boolean(state && state.status !== 'open'),
+      duplicate_of: earlier?.[0]?.id ?? null,
+    }).select('file_name, category, size_bytes, uploaded_at').single();
+    // A retried finish for the same file: already recorded, nothing to do.
+    if (error?.code === '23505') return c.json({ success: true });
+    if (error) throw error;
+
+    await supabase.from('client_upload_links').update({ last_used_at: new Date().toISOString() }).eq('client_id', client.id);
+    await notifyNewUploads(client);
+    await broadcastChange('client-uploads');
+    return c.json({ success: true, data: uploadRowForClient(data) }, 201);
+  } catch (error) {
+    console.log('Error finishing client upload:', error);
+    return c.json({ success: false, error: 'Could not save the upload. Please try again.' }, 500);
+  }
+});
+
+// "I've sent everything for this month."
+app.post('/make-server-0abfa7cf/client-upload/:token/confirm', async (c) => {
+  try {
+    const client = await clientForUploadToken(c.req.param('token'));
+    if (!client) return c.json({ success: false, code: 'LINK_INVALID', error: 'This upload link is not valid or has been switched off.' }, 404);
+
+    const body = await c.req.json();
+    const period = String(body.period || '');
+    if (!clientMayUsePeriod(period)) return c.json({ success: false, error: 'Choose a month from the last year.' }, 400);
+
+    const { data: state } = await supabase.from('client_upload_periods').select('status')
+      .eq('client_id', client.id).eq('period', period).maybeSingle();
+    if (state?.status === 'closed') return c.json({ success: true, data: { periodStatus: 'closed' } });
+
+    const now = new Date().toISOString();
+    const { error } = await supabase.from('client_upload_periods').upsert({
+      client_id: client.id, period, status: 'client_confirmed', confirmed_at: now, updated_at: now,
+    }, { onConflict: 'client_id,period' });
+    if (error) throw error;
+
+    if (state?.status !== 'client_confirmed') {
+      for (const userId of await uploadRecipients(client.name)) {
+        await notifyUser(userId, 'client-upload',
+          `${client.name} has sent everything for ${periodLabel(period)}`,
+          `The client confirmed that all documents for ${periodLabel(period)} are uploaded.`);
+      }
+    }
+    await broadcastChange('client-uploads');
+    return c.json({ success: true, data: { periodStatus: 'client_confirmed' } });
+  } catch (error) {
+    console.log('Error confirming client upload period:', error);
+    return c.json({ success: false, error: 'Could not save. Please try again.' }, 500);
+  }
+});
+
+// ---- Staff ------------------------------------------------------------------
+
+function uploadRowForStaff(row: any) {
+  return {
+    id: String(row.id),
+    clientId: row.client_id,
+    period: row.period,
+    category: row.category,
+    fileName: row.file_name,
+    sizeBytes: row.size_bytes,
+    mimeType: row.mime_type,
+    clientNote: row.client_note || '',
+    status: row.status,
+    staffNote: row.staff_note || '',
+    taskId: row.task_id || null,
+    isLate: Boolean(row.is_late),
+    duplicateOf: row.duplicate_of == null ? null : String(row.duplicate_of),
+    uploadedAt: row.uploaded_at,
+    statusChangedByName: row.status_changed_by_name || '',
+    statusChangedAt: row.status_changed_at || null,
+  };
+}
+
+function periodRowForStaff(row: any) {
+  return {
+    clientId: row.client_id,
+    period: row.period,
+    status: row.status,
+    confirmedAt: row.confirmed_at || null,
+    closedAt: row.closed_at || null,
+    closedByName: row.closed_by_name || '',
+  };
+}
+
+const UPLOAD_COLUMNS = 'id, client_id, period, category, file_name, size_bytes, mime_type, client_note, status, staff_note, task_id, is_late, duplicate_of, uploaded_at, status_changed_by_name, status_changed_at';
+
+// The inbox for one month: every upload, every month status, and the clients
+// with a live link who have sent nothing yet.
+app.get('/make-server-0abfa7cf/client-uploads', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const period = String(c.req.query('period') || indiaMonth(0));
+    if (!UPLOAD_PERIOD_RE.test(period)) return c.json({ success: false, error: 'Invalid month' }, 400);
+
+    const scope = await uploadClientScope(actor);
+    const [uploads, periods, links, pending] = await Promise.all([
+      selectAll<any>(() => supabase.from('client_uploads').select(UPLOAD_COLUMNS)
+        .eq('period', period).order('uploaded_at', { ascending: false }).order('id', { ascending: false })),
+      selectAll<any>(() => supabase.from('client_upload_periods').select('*').eq('period', period)
+        .order('client_id')),
+      selectAll<any>(() => supabase.from('client_upload_links').select('client_id').eq('active', true)
+        .order('client_id')),
+      selectAll<any>(() => supabase.from('client_uploads').select('id, client_id, period')
+        .eq('status', 'New').neq('period', period).order('id')),
+    ]);
+
+    const visibleUploads = uploads.filter(u => inScope(scope, u.client_id));
+    const visiblePeriods = periods.filter(p => inScope(scope, p.client_id));
+    const linkedIds = links.map(l => l.client_id).filter(id => inScope(scope, id));
+    const clientIds = [...new Set([...visibleUploads.map(u => u.client_id), ...visiblePeriods.map(p => p.client_id), ...linkedIds])];
+    const clients = await selectIn<any>('clients', 'id, name', 'id', clientIds);
+
+    const newByPeriod: Record<string, number> = {};
+    pending.filter(u => inScope(scope, u.client_id))
+      .forEach(u => { newByPeriod[u.period] = (newByPeriod[u.period] || 0) + 1; });
+
+    return c.json({
+      success: true,
+      data: {
+        period,
+        uploads: visibleUploads.map(uploadRowForStaff),
+        periods: visiblePeriods.map(periodRowForStaff),
+        clients: clients.map(cl => ({ id: cl.id, name: cl.name, hasLink: linkedIds.includes(cl.id) })),
+        newByPeriod,
+      },
+    });
+  } catch (error) {
+    console.log('Error fetching client uploads:', error);
+    return c.json({ success: false, error: 'Failed to load client uploads' }, 500);
+  }
+});
+
+// Everything a client has sent, for the task details screen. Tasks name their
+// client in text, so the client is found by name.
+app.get('/make-server-0abfa7cf/client-uploads/for-client', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const name = String(c.req.query('name') || '').trim();
+    if (!name) return c.json({ success: true, data: { clientIds: [], uploads: [], periods: [] } });
+
+    const scope = await uploadClientScope(actor);
+    const { data: matches, error } = await supabase.from('clients').select('id').ilike('name', ilikeExact(name));
+    if (error) throw error;
+    const ids = (matches || []).map((m: any) => m.id).filter((id: string) => inScope(scope, id));
+    if (!ids.length) return c.json({ success: true, data: { clientIds: [], uploads: [], periods: [] } });
+
+    const [{ data: uploads, error: uploadsError }, { data: periods, error: periodsError }] = await Promise.all([
+      supabase.from('client_uploads').select(UPLOAD_COLUMNS).in('client_id', ids)
+        .order('uploaded_at', { ascending: false }).limit(500),
+      supabase.from('client_upload_periods').select('*').in('client_id', ids),
+    ]);
+    if (uploadsError) throw uploadsError;
+    if (periodsError) throw periodsError;
+
+    return c.json({
+      success: true,
+      data: {
+        clientIds: ids,
+        uploads: (uploads || []).map(uploadRowForStaff),
+        periods: (periods || []).map(periodRowForStaff),
+      },
+    });
+  } catch (error) {
+    console.log('Error fetching client uploads for client:', error);
+    return c.json({ success: false, error: 'Failed to load client uploads' }, 500);
+  }
+});
+
+// A ten-minute link to open or download one file.
+app.get('/make-server-0abfa7cf/client-uploads/:id/file', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const id = Number(c.req.param('id'));
+    if (!Number.isSafeInteger(id)) return c.json({ success: false, error: 'File not found' }, 404);
+
+    const { data: row } = await supabase.from('client_uploads')
+      .select('client_id, storage_path, file_name').eq('id', id).maybeSingle();
+    if (!row || !inScope(await uploadClientScope(actor), row.client_id)) {
+      return c.json({ success: false, error: 'File not found' }, 404);
+    }
+
+    const download = c.req.query('download') === '1';
+    const { data, error } = await supabase.storage.from(UPLOAD_BUCKET)
+      .createSignedUrl(row.storage_path, 600, download ? { download: row.file_name } : undefined);
+    if (error || !data) throw error || new Error('No signed URL');
+    return c.json({ success: true, data: { url: data.signedUrl } });
+  } catch (error) {
+    console.log('Error opening client upload:', error);
+    return c.json({ success: false, error: 'Could not open the file' }, 500);
+  }
+});
+
+// Mark a file processed / query raised, note on it, or pin it to a task.
+app.put('/make-server-0abfa7cf/client-uploads/:id', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const id = Number(c.req.param('id'));
+    if (!Number.isSafeInteger(id)) return c.json({ success: false, error: 'File not found' }, 404);
+
+    const { data: row } = await supabase.from('client_uploads').select('id, client_id, status').eq('id', id).maybeSingle();
+    if (!row || !inScope(await uploadClientScope(actor), row.client_id)) {
+      return c.json({ success: false, error: 'File not found' }, 404);
+    }
+
+    const body = await c.req.json();
+    const update: Record<string, any> = {};
+    if (body.status !== undefined) {
+      if (!UPLOAD_STATUSES.includes(body.status)) return c.json({ success: false, error: 'Invalid status' }, 400);
+      if (body.status !== row.status) {
+        update.status = body.status;
+        update.status_changed_by_id = actor.id;
+        update.status_changed_by_name = actor.name;
+        update.status_changed_at = new Date().toISOString();
+      }
+    }
+    if (body.staffNote !== undefined) update.staff_note = String(body.staffNote || '').trim().slice(0, 2000);
+    if (body.taskId !== undefined) {
+      const taskId = body.taskId ? String(body.taskId) : null;
+      if (taskId) {
+        const { data: task } = await supabase.from('tasks').select('id').eq('id', taskId).maybeSingle();
+        if (!task) return c.json({ success: false, error: 'Task not found' }, 404);
+      }
+      update.task_id = taskId;
+    }
+    if (!Object.keys(update).length) return c.json({ success: true });
+
+    const { data, error } = await supabase.from('client_uploads').update(update).eq('id', id)
+      .select(UPLOAD_COLUMNS).single();
+    if (error) throw error;
+    await broadcastChange('client-uploads');
+    return c.json({ success: true, data: uploadRowForStaff(data) });
+  } catch (error) {
+    console.log('Error updating client upload:', error);
+    return c.json({ success: false, error: 'Failed to update the file' }, 500);
+  }
+});
+
+// Close a month (e.g. once the return is filed) or reopen it.
+app.put('/make-server-0abfa7cf/client-upload-periods', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const body = await c.req.json();
+    const clientId = String(body.clientId || '');
+    const period = String(body.period || '');
+    const status = String(body.status || '');
+    if (!clientId || !UPLOAD_PERIOD_RE.test(period) || !['open', 'closed'].includes(status)) {
+      return c.json({ success: false, error: 'Client, month and status are required' }, 400);
+    }
+    if (!inScope(await uploadClientScope(actor), clientId)) {
+      return c.json({ success: false, error: 'Client not found' }, 404);
+    }
+
+    const now = new Date().toISOString();
+    const { data, error } = await supabase.from('client_upload_periods').upsert({
+      client_id: clientId,
+      period,
+      status,
+      closed_at: status === 'closed' ? now : null,
+      closed_by_name: status === 'closed' ? actor.name : null,
+      // Reopening clears the client's confirmation too: they are being asked for more.
+      ...(status === 'open' ? { confirmed_at: null } : {}),
+      updated_at: now,
+    }, { onConflict: 'client_id,period' }).select('*').single();
+    if (error) throw error;
+    await broadcastChange('client-uploads');
+    return c.json({ success: true, data: periodRowForStaff(data) });
+  } catch (error) {
+    console.log('Error updating client upload period:', error);
+    return c.json({ success: false, error: 'Failed to update the month' }, 500);
+  }
+});
+
+// Every client this person can see, with its upload link if it has one.
+app.get('/make-server-0abfa7cf/client-upload-links', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const scope = await uploadClientScope(actor);
+
+    const [clients, links] = await Promise.all([
+      scope === null
+        ? selectAll<any>(() => supabase.from('clients').select('id, name, firm_name, status').order('name').order('id'))
+        : selectIn<any>('clients', 'id, name, firm_name, status', 'id', [...scope]),
+      selectAll<any>(() => supabase.from('client_upload_links').select('*').order('client_id')),
+    ]);
+    const linkBy = new Map(links.map(l => [l.client_id, l]));
+
+    return c.json({
+      success: true,
+      data: {
+        canManage: isPrivileged(actor.role),
+        clients: clients.map(cl => {
+          const link = linkBy.get(cl.id);
+          return {
+            id: cl.id,
+            name: cl.name,
+            firmName: cl.firm_name || '',
+            status: cl.status || '',
+            link: link ? {
+              token: link.token,
+              active: Boolean(link.active),
+              createdAt: link.created_at,
+              createdByName: link.created_by_name || '',
+              lastUsedAt: link.last_used_at || null,
+            } : null,
+          };
+        }),
+      },
+    });
+  } catch (error) {
+    console.log('Error fetching client upload links:', error);
+    return c.json({ success: false, error: 'Failed to load upload links' }, 500);
+  }
+});
+
+// Create a client's link. Anyone who can see the client may create the first
+// one; replacing or switching one off is for partners and admin.
+app.post('/make-server-0abfa7cf/client-upload-links', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const body = await c.req.json();
+    const clientId = String(body.clientId || '');
+    const regenerate = Boolean(body.regenerate);
+    if (!clientId || !inScope(await uploadClientScope(actor), clientId)) {
+      return c.json({ success: false, error: 'Client not found' }, 404);
+    }
+    const { data: client } = await supabase.from('clients').select('id').eq('id', clientId).maybeSingle();
+    if (!client) return c.json({ success: false, error: 'Client not found' }, 404);
+
+    const { data: existing } = await supabase.from('client_upload_links').select('*').eq('client_id', clientId).maybeSingle();
+    if (existing && !regenerate) return c.json({ success: true, data: { token: existing.token, active: existing.active } });
+    if (existing && !isPrivileged(actor.role)) {
+      return c.json({ success: false, error: 'Only partners and admin can replace an upload link' }, 403);
+    }
+
+    const now = new Date().toISOString();
+    const token = newUploadToken();
+    const { error } = await supabase.from('client_upload_links').upsert({
+      client_id: clientId,
+      token,
+      active: true,
+      created_by_id: actor.id,
+      created_by_name: actor.name,
+      created_at: now,
+      updated_at: now,
+      last_used_at: null,
+    }, { onConflict: 'client_id' });
+    if (error) throw error;
+    await broadcastChange('client-uploads');
+    return c.json({ success: true, data: { token, active: true } }, 201);
+  } catch (error) {
+    console.log('Error creating client upload link:', error);
+    return c.json({ success: false, error: 'Failed to create the upload link' }, 500);
+  }
+});
+
+// Switch a link off (or back on). Partners and admin only.
+app.put('/make-server-0abfa7cf/client-upload-links/:clientId', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor || !isPrivileged(actor.role)) {
+      return c.json({ success: false, error: 'Only partners and admin can switch upload links on or off' }, 403);
+    }
+    const body = await c.req.json();
+    const { data, error } = await supabase.from('client_upload_links')
+      .update({ active: Boolean(body.active), updated_at: new Date().toISOString() })
+      .eq('client_id', c.req.param('clientId')).select('client_id');
+    if (error) throw error;
+    if (!data?.length) return c.json({ success: false, error: 'Link not found' }, 404);
+    await broadcastChange('client-uploads');
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error updating client upload link:', error);
+    return c.json({ success: false, error: 'Failed to update the upload link' }, 500);
   }
 });
 

@@ -18,6 +18,7 @@ const VIEW_BY_TYPE: Record<string, string> = {
   task_rejection: 'task-mis',
   announcement: 'announcements',
   'client-approval': 'approvals',
+  'client-upload': 'client-uploads',
 };
 
 /** The view a notification opens, or null for an unrecognized type. */

@@ -4,11 +4,12 @@ import {
   BarChart3, Settings as SettingsIcon, Building2, Calendar, Megaphone,
   FolderOpen, ClipboardCheck, CalendarDays, FileText, CalendarClock,
   MessageCircle, HelpCircle, Database, Menu, ReceiptText, Landmark, Banknote,
-  X, Calculator, type LucideIcon,
+  X, Calculator, FileUp, type LucideIcon,
 } from 'lucide-react';
 import {
   normalizeRole, roleLabel, isApproverRole,
   canAccessClients, canAccessGstCompliance, canAccessIncomeTax, canAccessDocsManager,
+  canAccessClientUploads,
 } from '../utils/roles';
 
 interface User {
@@ -52,6 +53,7 @@ const ICONS: Record<string, LucideIcon> = {
   leave: CalendarDays,
   documents: FileText,
   'docs-manager': FolderOpen,
+  'client-uploads': FileUp,
   'due-dates': CalendarClock,
   chat: MessageCircle,
   queries: HelpCircle,
@@ -100,6 +102,11 @@ export function Sidebar({ activeRole, onRoleChange, user, onLogout, isMobileOpen
   const isPartnerOrAdmin = isApproverRole(user.role);
   const hasDocsManagerAccess = canAccessDocsManager(user);
 
+  // Files clients send through their upload link. Not the Document Register,
+  // which logs papers handed over at the office; the two sit side by side.
+  const clientUploadItems: MenuItem[] = canAccessClientUploads(user)
+    ? [{ label: 'Client Uploads', id: 'client-uploads' }] : [];
+
   const deskItems: MenuItem[] = [
     ...(canAccessClients(user) ? [{ label: 'Clients', id: 'clients' }] : []),
     ...(canAccessGstCompliance(user) ? [{ label: 'GST Compliance', id: 'gst-compliance' }] : []),
@@ -112,7 +119,8 @@ export function Sidebar({ activeRole, onRoleChange, user, onLogout, isMobileOpen
       { label: 'Dashboard', id: 'dashboard' },
       { label: 'Tasks', id: 'tasks' },
       { label: 'Team', id: 'team' },
-      ...(hasDocsManagerAccess ? [{ label: 'Docs Manager', id: 'docs-manager' }] : []),
+      ...(hasDocsManagerAccess ? [{ label: 'Document Register', id: 'docs-manager' }] : []),
+      ...clientUploadItems,
       ...deskItems,
       { label: 'Inquiries', id: 'inquiries' },
       { label: 'Core Approvals', id: 'approvals' },
@@ -128,7 +136,8 @@ export function Sidebar({ activeRole, onRoleChange, user, onLogout, isMobileOpen
       { label: 'Dashboard', id: 'dashboard' },
       { label: 'Tasks', id: 'tasks' },
       { label: 'Team', id: 'team' },
-      ...(hasDocsManagerAccess ? [{ label: 'Docs Manager', id: 'docs-manager' }] : []),
+      ...(hasDocsManagerAccess ? [{ label: 'Document Register', id: 'docs-manager' }] : []),
+      ...clientUploadItems,
       ...deskItems,
       { label: 'Inquiries', id: 'inquiries' },
       { label: 'Core Approvals', id: 'approvals' },
@@ -147,6 +156,7 @@ export function Sidebar({ activeRole, onRoleChange, user, onLogout, isMobileOpen
       { label: 'Dashboard', id: 'dashboard' },
       { label: 'Tasks', id: 'tasks' },
       { label: 'Team', id: 'team' },
+      ...clientUploadItems,
       ...deskItems,
       { label: 'Accounting', id: 'accounting' },
       // Labelled Accounts rather than Billing: for this desk it is not one
@@ -160,7 +170,8 @@ export function Sidebar({ activeRole, onRoleChange, user, onLogout, isMobileOpen
       { label: 'Dashboard', id: 'dashboard' },
       { label: 'Tasks', id: 'tasks' },
       { label: 'Team', id: 'team' },
-      ...(hasDocsManagerAccess ? [{ label: 'Docs Manager', id: 'docs-manager' }] : []),
+      ...(hasDocsManagerAccess ? [{ label: 'Document Register', id: 'docs-manager' }] : []),
+      ...clientUploadItems,
       ...deskItems,
       { label: 'Inquiries', id: 'inquiries' },
       { label: 'Announcements', id: 'announcements' },

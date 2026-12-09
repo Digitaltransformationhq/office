@@ -120,7 +120,19 @@ export function canAccessGstCompliance(user: AccessUser | null | undefined): boo
 }
 
 /**
- * Docs Manager: partners (and directors, who rank with them), admin, and
+ * Client Uploads: every member of staff, never a client login. What each person
+ * sees inside is narrowed by the server: partners, directors and admin see every
+ * client, others the clients they have tasks for.
+ */
+export function canAccessClientUploads(user: AccessUser | null | undefined): boolean {
+  if (!user) return false;
+  const role = normalizeRole(user.role);
+  return role !== null && role !== 'client';
+}
+
+/**
+ * Document Register (menu id 'docs-manager'; called Docs Manager until
+ * December 2026): partners (and directors, who rank with them), admin, and
  * Rajesh Panchal on the documents desk, who runs it day to day. Must match
  * DOCS_MANAGER_EMAILS on the server.
  */

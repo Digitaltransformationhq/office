@@ -32,11 +32,12 @@ import { ITRRegister } from './components/ITRRegister';
 import { Accounting } from './components/Accounting';
 import { enablePush, pushPermission } from './services/push';
 import { viewForType, typeFromUrl, NOTIF_PARAM } from './utils/notifications';
-import { canAccessClients, canAccessGstCompliance, canAccessIncomeTax, canAccessDocsManager } from './utils/roles';
+import { canAccessClients, canAccessGstCompliance, canAccessIncomeTax, canAccessDocsManager, canAccessClientUploads } from './utils/roles';
 import { isApproverRole } from './utils/roles';
 import { RevenueShare } from './components/RevenueShare';
 import { ClientApprovalQueue } from './components/ClientApprovalQueue';
 import { DocumentMovementManager } from './components/DocumentMovementManager';
+import { ClientUploads } from './components/ClientUploads';
 
 interface User {
   id: string;
@@ -279,6 +280,10 @@ export default function App() {
         if (user && canAccessDocsManager(user)) {
           return <DocumentMovementManager user={user} />;
         }
+        if (user) setActiveView(user.role);
+        return null;
+      case 'client-uploads':
+        if (user && canAccessClientUploads(user)) return <ClientUploads user={user} />;
         if (user) setActiveView(user.role);
         return null;
       case 'approvals':
