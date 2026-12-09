@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check, ChevronLeft, ChevronRight, Download, ExternalLink, FileWarning, HelpCircle, Loader2, RotateCcw, X,
+  ChevronLeft, ChevronRight, Download, ExternalLink, FileWarning, Loader2, X,
 } from 'lucide-react';
 import { clientUploadsAPI, type ClientUploadFile } from '../services/api';
 import { useToast } from './Toast';
 import { categoryLabel, formatBytes, formatUploadedAt } from '../utils/clientUploads';
-import { StatusPill, TypeBadge, fileKind } from './clientUploadBits';
+import { StatusPill, TypeBadge, WorkflowButtons, fileKind } from './clientUploadBits';
 
 const NAVY = '#1b365d';
 
@@ -96,8 +96,8 @@ export function FilePreviewModal({ files, startId, onClose, onChanged }: {
     return false;
   };
 
-  // Marking a file done moves on to the next one, which is what comes next anyway.
-  const markProcessed = async () => {
+  // Completing a file moves on to the next one, which is what comes next anyway.
+  const markCompleted = async () => {
     if (await save({ status: 'Processed' }) && index < files.length - 1) setIndex(index + 1);
   };
 
@@ -118,7 +118,6 @@ export function FilePreviewModal({ files, startId, onClose, onChanged }: {
     else showError(result.error || 'Could not download the file.');
   };
 
-  const isDone = file.status === 'Processed';
   const isQuery = file.status === 'Query raised';
 
   return createPortal(
@@ -230,18 +229,15 @@ export function FilePreviewModal({ files, startId, onClose, onChanged }: {
               <StatusPill file={file} />
               {busy && <Loader2 size={15} className="animate-spin text-muted-foreground" />}
               <div className="ml-auto flex flex-wrap items-center gap-2">
-                <FooterButton onClick={() => openPanel('note')}>{file.staffNote ? 'Edit note' : 'Add note'}</FooterButton>
-                {file.status === 'New' && (
-                  <FooterButton tone="orange" onClick={() => openPanel('query')} disabled={busy}><HelpCircle size={14} /> Raise query</FooterButton>
-                )}
-                {file.status !== 'New' && (
-                  <FooterButton onClick={() => save({ status: 'New' })} disabled={busy}><RotateCcw size={13} /> Undo</FooterButton>
-                )}
-                {!isDone && (
-                  <FooterButton tone="green" onClick={markProcessed} disabled={busy}>
-                    <Check size={14} /> {index < files.length - 1 ? 'Mark processed & next' : 'Mark processed'}
-                  </FooterButton>
-                )}
+                <FooterButton onClick={() => openPanel('note')}>{file.staffNote && !isQuery ? 'Edit note' : 'Add note'}</FooterButton>
+                <WorkflowButtons
+                  file={file}
+                  busy={busy}
+                  large
+                  completeLabel={index < files.length - 1 ? 'Mark completed & next' : 'Mark completed'}
+                  onStatus={status => (status === 'Processed' ? markCompleted() : save({ status }))}
+                  onQuery={() => openPanel('query')}
+                />
               </div>
             </div>
           )}

@@ -6383,7 +6383,8 @@ const UPLOAD_CATEGORY_LABELS: Record<string, string> = {
   sales: 'Sales invoices', purchase: 'Purchase invoices', bank: 'Bank statements',
   expense: 'Expense bills', other: 'Other documents',
 };
-const UPLOAD_STATUSES = ['New', 'Processed', 'Query raised'];
+// 'Processed' is shown as "Completed"; the stored name predates the In progress step.
+const UPLOAD_STATUSES = ['New', 'In progress', 'Processed', 'Query raised'];
 const UPLOAD_PERIOD_RE = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 const UPLOAD_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

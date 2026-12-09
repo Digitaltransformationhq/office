@@ -90,6 +90,7 @@ type Row = {
   state?: ClientUploadPeriod;
   status: PeriodStatus;
   newCount: number;
+  inProgress: number;
   queries: number;
   done: number;
   lateCount: number;
@@ -130,6 +131,7 @@ function Inbox() {
         state,
         status: state?.status || 'open',
         newCount: files.filter(f => f.status === 'New').length,
+        inProgress: files.filter(f => f.status === 'In progress').length,
         queries: files.filter(f => f.status === 'Query raised').length,
         done: files.filter(f => f.status === 'Processed').length,
         lateCount: files.filter(f => f.isLate).length,
@@ -292,7 +294,7 @@ function ClientDetail({ row, period, onBack, onChanged, onSetMonth }: {
   const ready = allDone && row.status === 'client_confirmed';
 
   const close = () => {
-    if (pending > 0 && !window.confirm(`${pending} ${pending === 1 ? 'file is' : 'files are'} not processed yet. Close ${periodLabelLong(period)} anyway?`)) return;
+    if (pending > 0 && !window.confirm(`${pending} ${pending === 1 ? 'file is' : 'files are'} not completed yet. Close ${periodLabelLong(period)} anyway?`)) return;
     onSetMonth('closed');
   };
 
@@ -335,13 +337,14 @@ function ClientDetail({ row, period, onBack, onChanged, onSetMonth }: {
         )}
       </header>
 
-      {/* Four figures */}
-      <div className="grid grid-cols-2 border-y border-[#E7EDF4] sm:grid-cols-4">
-        <Figure label="Files received" value={total} />
-        <Figure label="To do" value={row.newCount} tone="blue" />
-        <Figure label="Waiting for client" value={row.queries} tone="orange" />
-        <div className="border-t border-[#F1F4F8] px-5 py-3 sm:border-l sm:border-t-0">
-          <p className="text-[0.62rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Processed</p>
+      {/* Where the files stand: the same steps a file moves through */}
+      <div className="grid grid-cols-2 border-y border-[#E7EDF4] sm:grid-cols-5">
+        <Figure label="Files received" value={total} first />
+        <Figure label="New" value={row.newCount} tone="blue" />
+        <Figure label="In progress" value={row.inProgress} tone="indigo" />
+        <Figure label="Query raised" value={row.queries} tone="orange" />
+        <div className="col-span-2 border-[#F1F4F8] px-5 py-3 sm:col-span-1 sm:border-l">
+          <p className="text-[0.62rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Completed</p>
           <p className="mt-0.5 text-lg font-semibold text-emerald-700">{row.done}<span className="text-sm font-medium text-muted-foreground"> / {total}</span></p>
           <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-[#EEF2F7]">
             <span className="block h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
@@ -360,11 +363,12 @@ function ClientDetail({ row, period, onBack, onChanged, onSetMonth }: {
   );
 }
 
-function Figure({ label, value, tone = 'neutral' }: { label: string; value: number; tone?: 'neutral' | 'blue' | 'orange' }) {
-  const color = tone === 'blue' ? '#1d4ed8' : tone === 'orange' ? '#c2410c' : NAVY;
-  const edge = label === 'Files received' ? '' : label === 'To do' ? 'border-l border-[#F1F4F8]' : 'border-t border-[#F1F4F8] sm:border-l sm:border-t-0';
+function Figure({ label, value, tone = 'neutral', first = false }: {
+  label: string; value: number; tone?: 'neutral' | 'blue' | 'indigo' | 'orange'; first?: boolean;
+}) {
+  const color = tone === 'blue' ? '#1d4ed8' : tone === 'indigo' ? '#4338ca' : tone === 'orange' ? '#c2410c' : NAVY;
   return (
-    <div className={`px-5 py-3 ${edge}`}>
+    <div className={`border-[#F1F4F8] px-5 py-3 ${first ? '' : 'sm:border-l'}`}>
       <p className="text-[0.62rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{label}</p>
       <p className="mt-0.5 text-lg font-semibold" style={{ color: value ? color : '#94a3b8' }}>{value}</p>
     </div>

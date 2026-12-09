@@ -518,7 +518,8 @@ export interface ClientUploadFile {
   sizeBytes: number;
   mimeType: string;
   clientNote: string;
-  status: 'New' | 'Processed' | 'Query raised';
+  /** 'Processed' is shown as "Completed". */
+  status: 'New' | 'In progress' | 'Processed' | 'Query raised';
   staffNote: string;
   taskId: string | null;
   isLate: boolean;

@@ -7,7 +7,11 @@
  */
 
 export type UploadCategory = 'sales' | 'purchase' | 'bank' | 'expense' | 'other';
-export type UploadStatus = 'New' | 'Processed' | 'Query raised';
+/**
+ * A file's step: New -> In progress -> Processed (shown as "Completed"), or
+ * Query raised while the office waits for the client's answer.
+ */
+export type UploadStatus = 'New' | 'In progress' | 'Processed' | 'Query raised';
 export type PeriodStatus = 'open' | 'client_confirmed' | 'closed';
 
 /** A–Z, with "Other documents" kept last, as everywhere in the app. */
@@ -22,10 +26,15 @@ export const UPLOAD_CATEGORIES: { id: UploadCategory; label: string; hint: strin
 export const categoryLabel = (id: string) =>
   UPLOAD_CATEGORIES.find(c => c.id === id)?.label || 'Other documents';
 
-export const UPLOAD_STATUSES: UploadStatus[] = ['New', 'Processed', 'Query raised'];
+export const UPLOAD_STATUSES: UploadStatus[] = ['New', 'In progress', 'Processed', 'Query raised'];
+
+/** What staff see for each stored status. */
+export const uploadStatusLabel = (status: string) =>
+  status === 'Processed' ? 'Completed' : status;
 
 export const uploadStatusColor = (status: string) =>
   status === 'Processed' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    : status === 'In progress' ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
     : status === 'Query raised' ? 'bg-orange-50 text-orange-700 border-orange-200'
       : 'bg-blue-50 text-blue-700 border-blue-200';
 

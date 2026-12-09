@@ -28,8 +28,14 @@ register logs papers handed over at the office and stores no files.
 - **Duplicates.** The browser fingerprints each file (SHA-256). If the client
   sends the same file again, they are warned and can still send it. Staff then
   see "Same file sent before".
-- **Each file's status:** New → Processed / Query raised, plus an office note.
-  From a task's details, a file can be pinned to that task.
+- **Each file moves through steps**, with one button for the next step:
+  **New** → *Start processing* → **In progress** → *Mark completed* →
+  **Completed**. *Raise query* (on New or In progress) records what was asked
+  of the client and sets **Query raised**; *Resume processing* carries on
+  once they answer. *Undo* takes a completed file back to In progress.
+  (Stored as `Processed`; shown as Completed.) **View** opens the file in a
+  window on the page with the same buttons and Previous / Next. From a task's
+  details, a file can be pinned to that task.
 - **Notifications** go to whoever holds an open task for the client. If nobody
   does, they go to partners and admin. There is one notification per client,
   updated with the count, not one per file.
@@ -47,7 +53,8 @@ it to more staff, add their roles to `CLIENT_UPLOADS_ROLES` in **both**
 
 ## Setup (once)
 
-1. Run `supabase/migrations/20261209000000_add_client_uploads.sql` (Supabase SQL
+1. Run `supabase/migrations/20261209000000_add_client_uploads.sql`, then
+   `20261210000000_client_uploads_in_progress.sql` (Supabase SQL
    editor, or `supabase db push`). It creates three tables and the private
    `client-uploads` storage bucket.
 2. Deploy the edge function: `supabase functions deploy make-server-0abfa7cf`.
