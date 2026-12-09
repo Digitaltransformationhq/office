@@ -38,7 +38,7 @@ export function StatusPill({ file }: { file: ClientUploadFile }) {
   const style = file.status === 'Processed'
     ? { cls: 'border-emerald-200 bg-emerald-50 text-emerald-700', label: 'Completed', icon: <Check size={11} strokeWidth={3} /> }
     : file.status === 'In progress'
-      ? { cls: 'border-indigo-200 bg-indigo-50 text-indigo-700', label: 'In progress', icon: <Play size={10} strokeWidth={3} /> }
+      ? { cls: 'border-indigo-200 bg-indigo-50 text-indigo-700', label: 'In progress', icon: <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" /> }
       : file.status === 'Query raised'
         ? { cls: 'border-orange-200 bg-orange-50 text-orange-700', label: 'Query raised', icon: <HelpCircle size={11} strokeWidth={2.5} /> }
         : { cls: 'border-blue-200 bg-blue-50 text-blue-700', label: 'New', icon: <span className="h-1.5 w-1.5 rounded-full bg-blue-600" /> };
