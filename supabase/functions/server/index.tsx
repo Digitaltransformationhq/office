@@ -6426,10 +6426,17 @@ async function clientForUploadToken(token: string) {
   return client || null;
 }
 
-/** A signed-in staff member (never a client login), read from the database. */
+/**
+ * Who may use Client Uploads while it is being tried out: admin only. To open it
+ * to more staff, add their roles here AND to CLIENT_UPLOADS_ROLES in
+ * src/app/utils/roles.ts. The per-client narrowing below still applies.
+ */
+const CLIENT_UPLOADS_ROLES = ['admin'];
+
+/** A signed-in member of staff allowed into Client Uploads, read from the database. */
 async function uploadStaff(c: any) {
   const actor = await activeActor(c.req.query('actedById'));
-  if (!actor || String(actor.role || '').trim().toLowerCase() === 'client') return null;
+  if (!actor || !CLIENT_UPLOADS_ROLES.includes(String(actor.role || '').trim().toLowerCase())) return null;
   return actor;
 }
 

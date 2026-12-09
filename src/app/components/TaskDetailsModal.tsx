@@ -4,6 +4,7 @@ import { NAVY, rupees, overlayCls, panelCls } from './clientModalUI';
 import { statusColor, statusLabel, isFinishedTask } from '../utils/taskStatus';
 import { sortTasks } from '../utils/sorting';
 import { TaskClientUploads } from './TaskClientUploads';
+import { canAccessClientUploads } from '../utils/roles';
 
 /**
  * Read-only view of one task, beside every other task for the same client.
@@ -28,6 +29,11 @@ interface TaskDetailsModalProps {
   onOpenThread: (task: any) => void;
   onClose: () => void;
 }
+
+/** The signed-in user, as App.tsx stores it. */
+const signedInUser = () => {
+  try { return JSON.parse(localStorage.getItem('kaps_user') || 'null'); } catch { return null; }
+};
 
 const sameClient = (a?: string, b?: string) =>
   (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
@@ -219,8 +225,8 @@ function TaskDetail({ task, showBilling, canAct, onEdit, onOpenThread }: {
         </>
       )}
 
-      {/* Shown to those who may act on the task; the server narrows it further. */}
-      {canAct && task.client && <TaskClientUploads clientName={task.client} taskId={task.id} />}
+      {/* Shown to those who may act on the task and use Client Uploads; the server narrows it further. */}
+      {canAct && task.client && canAccessClientUploads(signedInUser()) && <TaskClientUploads clientName={task.client} taskId={task.id} />}
     </div>
   );
 }

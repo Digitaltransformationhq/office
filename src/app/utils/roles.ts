@@ -120,14 +120,16 @@ export function canAccessGstCompliance(user: AccessUser | null | undefined): boo
 }
 
 /**
- * Client Uploads: every member of staff, never a client login. What each person
- * sees inside is narrowed by the server: partners, directors and admin see every
+ * Client Uploads: admin only while it is being tried out. To open it to more
+ * staff, add their roles here AND to CLIENT_UPLOADS_ROLES in the edge function.
+ * Inside, the server narrows further: partners, directors and admin see every
  * client, others the clients they have tasks for.
  */
+const CLIENT_UPLOADS_ROLES: Role[] = ['admin'];
+
 export function canAccessClientUploads(user: AccessUser | null | undefined): boolean {
-  if (!user) return false;
-  const role = normalizeRole(user.role);
-  return role !== null && role !== 'client';
+  const role = normalizeRole(user?.role);
+  return role !== null && CLIENT_UPLOADS_ROLES.includes(role);
 }
 
 /**
