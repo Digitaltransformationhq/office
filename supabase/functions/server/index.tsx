@@ -178,6 +178,11 @@ async function sendApns(token: string, p: PushPayload): Promise<boolean> {
 }
 
 // Send a push to all of a user's browsers and phones (best-effort).
+// LOCAL_TEST=1 when this function runs on a developer's machine against the
+// real database: notifications are logged, not sent, so testing does not
+// alert the office. Never set in the deployed function.
+const LOCAL_TEST = Deno.env.get('LOCAL_TEST') === '1';
+
 async function sendPush(userId: string, payload: PushPayload) {
   if (!userId) return;
   try {
@@ -220,6 +225,7 @@ async function notifyUser(
   pushExtra: Pick<PushPayload, 'urgent' | 'tag'> = {},
 ) {
   if (!userId) return;
+  if (LOCAL_TEST) { console.log(`[LOCAL_TEST] notification not sent to ${userId}: ${title}: ${message}`); return; }
   try {
     await supabase.from('notifications').insert([{
       id: `notif:${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
@@ -6446,7 +6452,7 @@ async function selectIn<T = any>(table: string, columns: string, column: string,
   for (let i = 0; i < values.length; i += 150) {
     const { data, error } = await supabase.from(table).select(columns).in(column, values.slice(i, i + 150));
     if (error) throw error;
-    out.push(...(data || []));
+    out.push(...((data || []) as T[]));
   }
   return out;
 }
@@ -6482,7 +6488,7 @@ async function notifyNewUploads(client: { id: string; name: string }) {
     for (const userId of await uploadRecipients(client.name)) {
       const { data: existing } = await supabase.from('notifications').select('id')
         .eq('user_id', userId).eq('type', 'client-upload').eq('title', title).eq('is_read', false).limit(1);
-      if (existing?.length) {
+      if (existing?.length && !LOCAL_TEST) {
         await supabase.from('notifications').update({ message }).eq('id', existing[0].id);
       } else {
         await notifyUser(userId, 'client-upload', title, message, { tag: `client-upload-${client.id}` });

@@ -1,7 +1,11 @@
 import { projectId, publicAnonKey } from '/utils/supabase/info';
 import { normalizeRole } from '../utils/roles';
 
-const API_BASE_URL = `https://${projectId}.supabase.co/functions/v1/make-server-0abfa7cf`;
+// VITE_API_BASE_URL (in .env.local, never committed) points a local `npm run dev`
+// at a locally running edge function, to try server changes before deploying.
+// Unset everywhere else, so the deployed app always uses the live function.
+const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL
+  || `https://${projectId}.supabase.co/functions/v1/make-server-0abfa7cf`;
 
 // Transform database snake_case to frontend camelCase
 function transformTask(task: any) {
