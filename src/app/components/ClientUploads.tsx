@@ -29,6 +29,9 @@ import {
 
 const NAVY = '#1b365d';
 
+/** Client rows and their heading share these columns so they line up. */
+const CLIENT_COLS = 'md:grid md:grid-cols-[minmax(0,1fr)_170px_200px_210px_20px] md:items-center md:gap-4';
+
 interface Props {
   user: { id: string; name: string; email: string; role: string };
 }
@@ -207,6 +210,9 @@ function Inbox() {
         </div>
       ) : (
         <div className="space-y-2">
+          <div className={`hidden px-4 text-[0.62rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground ${CLIENT_COLS}`}>
+            <span className="pl-12">Client</span><span>Progress</span><span>Open items</span><span>{periodLabel(period)}</span><span />
+          </div>
           {shown.map(r => {
             const isOpen = openClient === r.client.id;
             const counts = UPLOAD_CATEGORIES
@@ -219,9 +225,9 @@ function Inbox() {
             return (
               <div key={r.client.id} className={`overflow-hidden rounded-xl border bg-white transition-shadow ${isOpen ? 'border-[#c9d6e6] shadow-[0_8px_30px_-18px_rgba(27,54,93,0.45)]' : 'border-[#E7EDF4]'}`}>
                 <button type="button" onClick={() => setOpenClient(isOpen ? null : r.client.id)} aria-expanded={isOpen}
-                  className="flex w-full flex-col gap-3 px-4 py-3.5 text-left hover:bg-[#F9FBFD] md:flex-row md:items-center">
-                  {/* Who, and what they sent */}
-                  <span className="flex min-w-0 flex-1 items-center gap-3">
+                  className={`flex w-full flex-col gap-2.5 px-4 py-3.5 text-left hover:bg-[#F9FBFD] ${CLIENT_COLS}`}>
+                  {/* Client */}
+                  <span className="flex min-w-0 items-center gap-3">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white" style={{ backgroundColor: NAVY }}>
                       {initials(r.client.name)}
                     </span>
@@ -229,34 +235,40 @@ function Inbox() {
                       <span className="block truncate text-sm font-semibold" style={{ color: NAVY }}>{r.client.name}</span>
                       <span className="block truncate text-xs text-muted-foreground">
                         {counts.length ? counts.map(c => `${c.label} ${c.n}`).join(' · ') : 'Nothing received yet'}
-                        {r.lastAt ? ` · last ${formatUploadedAt(r.lastAt)}` : ''}
                       </span>
+                      {r.lastAt && <span className="block text-[0.68rem] text-muted-foreground/80">Last file {formatUploadedAt(r.lastAt)}</span>}
                     </span>
                   </span>
 
-                  {/* Where the work stands */}
-                  <span className="flex flex-wrap items-center gap-2 pl-12 md:pl-0">
-                    {r.files.length > 0 && (
-                      <span className="flex w-36 flex-col gap-1" title={`${done} of ${r.files.length} files processed`}>
-                        <span className={`text-[0.68rem] font-semibold ${allDone ? 'text-emerald-700' : 'text-muted-foreground'}`}>
+                  {/* Progress */}
+                  <span className="flex flex-col gap-1 pl-12 md:pl-0" title={`${done} of ${r.files.length} files processed`}>
+                    {r.files.length > 0 ? (
+                      <>
+                        <span className={`text-[0.7rem] font-semibold ${allDone ? 'text-emerald-700' : 'text-muted-foreground'}`}>
                           {allDone ? 'All processed' : `${done} of ${r.files.length} processed`}
                         </span>
-                        <span className="h-1.5 overflow-hidden rounded-full bg-[#EEF2F7]">
+                        <span className="h-1.5 w-full max-w-[10rem] overflow-hidden rounded-full bg-[#EEF2F7]">
                           <span className="block h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
                         </span>
-                      </span>
-                    )}
-                    {r.newCount > 0 && (
-                      <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[0.68rem] font-semibold text-white">{r.newCount} to do</span>
-                    )}
-                    {queries > 0 && (
-                      <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[0.68rem] font-semibold text-white">{queries} waiting for client</span>
-                    )}
-                    <span className={`rounded-md border px-2 py-0.5 text-[0.68rem] font-semibold ${periodStatusColor(period, r.status)}`}>
+                      </>
+                    ) : <span className="text-[0.7rem] text-muted-foreground">No files</span>}
+                  </span>
+
+                  {/* Open items */}
+                  <span className="flex flex-wrap items-center gap-1.5 pl-12 md:pl-0">
+                    {r.newCount > 0 && <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[0.68rem] font-semibold text-white">{r.newCount} to do</span>}
+                    {queries > 0 && <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[0.68rem] font-semibold text-white">{queries} waiting for client</span>}
+                    {r.newCount === 0 && queries === 0 && <span className="text-[0.7rem] text-muted-foreground">Nothing open</span>}
+                  </span>
+
+                  {/* Month */}
+                  <span className="pl-12 md:pl-0">
+                    <span className={`inline-block whitespace-nowrap rounded-md border px-2 py-0.5 text-[0.68rem] font-semibold ${periodStatusColor(period, r.status)}`}>
                       {periodStatusLabel(period, r.status)}
                     </span>
-                    <ChevronDown size={18} className={`ml-auto shrink-0 text-muted-foreground transition-transform md:ml-1 ${isOpen ? 'rotate-180' : ''}`} />
                   </span>
+
+                  <ChevronDown size={18} className={`hidden shrink-0 justify-self-end text-muted-foreground transition-transform md:block ${isOpen ? 'rotate-180' : ''}`} />
                 </button>
 
                 {isOpen && (
