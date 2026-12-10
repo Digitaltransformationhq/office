@@ -25,6 +25,11 @@ interface Task {
   changesRequestedNote?: string;
   billedById?: string | null;
   billedByName?: string | null;
+  /** Expected amount, entered when the task was created or reassigned. */
+  budgetedFee?: number | null;
+  /** Billing amount, set when the finished work was approved. */
+  taxableAmount?: number | null;
+  billingFees?: number | null;
 }
 
 interface EditTaskModalProps {
@@ -57,6 +62,20 @@ export function EditTaskModal({ task, currentUser, onClose, onSuccess }: EditTas
   const isResubmit = Boolean(task.changesRequestedAt) || task.comments?.includes('[Rejected by ');
   /** Answers the approver in the thread, rather than only silently re-saving. */
   const [resubmitNote, setResubmitNote] = useState('');
+
+  /**
+   * Partners, directors and admin may correct a task's amounts here: the
+   * expected amount always, and the billing amount once the work has been
+   * approved with one. A billed task's amount is on its bill record, which
+   * this screen does not change, so it is shown but locked.
+   */
+  const canEditAmounts = isApproverRole(currentUser?.role);
+  const amountText = (value: number | null | undefined) =>
+    value === null || value === undefined || value === ('' as any) ? '' : String(value);
+  const [expectedAmount, setExpectedAmount] = useState(amountText(task.budgetedFee));
+  const hasBillingAmount = task.taxableAmount !== null && task.taxableAmount !== undefined;
+  const [billingAmount, setBillingAmount] = useState(amountText(task.taxableAmount));
+  const billingLocked = task.status === TASK_STATUS.billed;
 
   const [formData, setFormData] = useState({
     taskName: task.task,
@@ -186,7 +205,33 @@ export function EditTaskModal({ task, currentUser, onClose, onSuccess }: EditTas
         return;
       }
 
+      // Amounts, sent only when changed, so an edit to anything else never rewrites them.
+      const amountUpdates: Record<string, number> = {};
+      if (canEditAmounts) {
+        if (expectedAmount.trim() !== amountText(task.budgetedFee)) {
+          const value = parseFloat(expectedAmount);
+          if (!expectedAmount.trim() || isNaN(value) || value < 0) {
+            alert('Enter a valid expected amount (0 for FOC work).');
+            setLoading(false);
+            return;
+          }
+          amountUpdates.budgetedFee = value;
+        }
+        if (hasBillingAmount && !billingLocked && billingAmount.trim() !== amountText(task.taxableAmount)) {
+          const value = parseFloat(billingAmount);
+          if (!billingAmount.trim() || isNaN(value) || value < 0) {
+            alert('Enter a valid billing amount (0 if there is nothing to bill).');
+            setLoading(false);
+            return;
+          }
+          // Approval writes both with the same figure; keep them together.
+          amountUpdates.taxableAmount = value;
+          amountUpdates.billingFees = value;
+        }
+      }
+
       const updates = {
+        ...amountUpdates,
         task: formData.taskName,
         category: formData.category,
         client: formData.client,
@@ -514,6 +559,50 @@ export function EditTaskModal({ task, currentUser, onClose, onSuccess }: EditTas
                   <p className="mt-1.5 text-xs text-amber-700">
                     The billing users are still loading or are not active in User Management.
                   </p>
+                )}
+              </div>
+            )}
+
+            {canEditAmounts && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className={labelCls} style={{ color: NAVY }}>
+                    Expected amount (₹) <span className="text-[#c0392b]">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={expectedAmount}
+                    onChange={(e) => setExpectedAmount(e.target.value)}
+                    placeholder="0.00"
+                    className={fieldCls}
+                  />
+                  <p className="mt-1.5 text-xs text-muted-foreground">Enter 0 for FOC work.</p>
+                </div>
+                {hasBillingAmount && (
+                  <div>
+                    <label className={labelCls} style={{ color: NAVY }}>
+                      Billing amount (₹) {!billingLocked && <span className="text-[#c0392b]">*</span>}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={billingAmount}
+                      onChange={(e) => setBillingAmount(e.target.value)}
+                      placeholder="0.00"
+                      disabled={billingLocked}
+                      className={fieldCls + ' disabled:cursor-not-allowed disabled:bg-[#F4F6F9] disabled:text-muted-foreground'}
+                    />
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {billingLocked
+                        ? 'Already billed: this is the amount on the bill and cannot be changed here.'
+                        : 'The amount Accounts will invoice, set when the work was approved.'}
+                    </p>
+                  </div>
                 )}
               </div>
             )}
