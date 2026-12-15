@@ -44,6 +44,29 @@ export const sortByText = <T>(list: readonly T[], pick: (item: T) => string | nu
 export const sortText = <T extends string | null | undefined>(list: readonly T[]): T[] =>
   [...list].sort(compareText);
 
+/** Whether two typed names are the same person: "shruti" and "Shruti " are. */
+export const sameName = (a?: string | null, b?: string | null) =>
+  (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+
+/**
+ * A–Z list of names with each person once, for staff filters.
+ *
+ * Staff names are typed by hand, so one person arrives in several spellings of
+ * case. The capitalised one is kept. Filter with `sameName`, not `===`, or the
+ * rows typed the other way go missing.
+ */
+export const uniqueNames = (list: readonly (string | null | undefined)[]): string[] => {
+  const byKey = new Map<string, string>();
+  for (const raw of list) {
+    const name = (raw ?? '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    const kept = byKey.get(key);
+    if (!kept || (kept[0] === kept[0].toLowerCase() && name[0] !== name[0].toLowerCase())) byKey.set(key, name);
+  }
+  return sortText([...byKey.values()]);
+};
+
 /**
  * Tasks, A–Z by the task itself.
  *

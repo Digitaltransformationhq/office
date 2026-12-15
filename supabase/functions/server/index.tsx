@@ -5721,6 +5721,46 @@ app.get('/make-server-0abfa7cf/inquiries', async (c) => {
   }
 });
 
+/**
+ * Clear finished inquiries off the list, permanently.
+ *
+ * The ids are the ones the reviewer was shown and agreed to, so an inquiry
+ * decided by somebody else meanwhile is not swept up unseen. The status is
+ * checked again here so one still pending or on hold can never be deleted.
+ */
+const CLEARABLE_INQUIRY_STATUSES = ['Approved', 'Converted to Client', 'Rejected'];
+
+app.post('/make-server-0abfa7cf/inquiries/clear', async (c) => {
+  try {
+    const actor = await activeActor(c.req.query('actedById'));
+    if (!actor || !isPrivileged(actor.role)) {
+      return c.json({ success: false, error: 'Only partners, directors and admin can clear inquiries' }, 403);
+    }
+
+    const { ids } = await c.req.json();
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return c.json({ success: false, error: 'No inquiries to clear' }, 400);
+    }
+
+    // Their messages go with them (ON DELETE CASCADE on inquiry_communications).
+    const { data, error } = await supabase
+      .from('client_inquiries')
+      .delete()
+      .in('id', ids)
+      .in('status', CLEARABLE_INQUIRY_STATUSES)
+      .select('id');
+
+    if (error) throw error;
+
+    await broadcastChange('inquiries');
+
+    return c.json({ success: true, data: { cleared: data?.length || 0 } });
+  } catch (error) {
+    console.log('Error clearing inquiries:', error);
+    return c.json({ success: false, error: 'Failed to clear inquiries' }, 500);
+  }
+});
+
 // Update inquiry
 app.put('/make-server-0abfa7cf/inquiries/:inquiryId', async (c) => {
   try {

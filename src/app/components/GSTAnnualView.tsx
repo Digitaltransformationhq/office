@@ -2,7 +2,7 @@ import { ClientMasterName } from './ClientMasterName';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { GstFiling, GstRegistration } from '../services/api';
 import { Search, ChevronDown, Download } from 'lucide-react';
-import { sortByText, sortText } from '../utils/sorting';
+import { sameName, sortByText, uniqueNames } from '../utils/sorting';
 import { exportGstAnnualToExcel } from '../utils/exportGst';
 import { useToast } from './Toast';
 import {
@@ -108,9 +108,7 @@ export function GSTAnnualView({ registrations, filings, financialYear, onOpen, o
   );
 
   const people = useMemo(
-    () => sortText([...new Set(candidates
-      .map(row => row.registration.responsiblePersonName)
-      .filter(Boolean) as string[])]),
+    () => uniqueNames(candidates.map(row => row.registration.responsiblePersonName)),
     [candidates],
   );
 
@@ -132,7 +130,7 @@ export function GSTAnnualView({ registrations, filings, financialYear, onOpen, o
     const q = search.trim().toLowerCase();
     const pool = (compositionOnly || showAll || q) ? candidates : recorded;
     return pool.filter(({ registration: r, types }) => {
-      if (compositionOnly && person !== 'all' && r.responsiblePersonName !== person) return false;
+      if (compositionOnly && person !== 'all' && !sameName(r.responsiblePersonName, person)) return false;
       if (compositionOnly && onlyOpen && !types.some(t =>
         STATUS_META[cellFor(r.id, t)?.status || EMPTY_STATUS].open)) return false;
       if (q && ![r.clientName, r.gstin, r.codeNo, r.pan, r.tradeName]

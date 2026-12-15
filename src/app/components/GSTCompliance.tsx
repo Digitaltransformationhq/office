@@ -8,7 +8,7 @@ import { GSTExcelImportModal } from './GSTExcelImportModal';
 import { GSTAnnualView, type GstAnnualSummary } from './GSTAnnualView';
 import { GSTMonthlyMobile } from './GSTMonthlyMobile';
 import { Search, AlertTriangle, CheckCircle2, Clock, ChevronDown, Upload, Download } from 'lucide-react';
-import { sortByText, sortText } from '../utils/sorting';
+import { sameName, sortByText, uniqueNames } from '../utils/sorting';
 import { exportGstMonthlyToExcel } from '../utils/exportGst';
 import {
   STATUS_META, EMPTY_STATUS, financialYearOf, fyMonths, dueDateFor, isOverdue,
@@ -167,7 +167,7 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
     filingMap.get(`${registrationId}|${returnType}|${periodKey}`) || null;
 
   const people = useMemo(
-    () => sortText([...new Set(registrations.map(r => r.responsiblePersonName).filter(Boolean) as string[])]),
+    () => uniqueNames(registrations.map(r => r.responsiblePersonName)),
     [registrations],
   );
 
@@ -212,7 +212,7 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
       // office's client sheet. They owe no GSTR-1 / 3B (returnsFor gives none),
       // so they add nothing to the due or overdue counts; GSTR-4 stays on the
       // Composition tab.
-      if (person !== 'all' && r.responsiblePersonName !== person) return false;
+      if (person !== 'all' && !sameName(r.responsiblePersonName, person)) return false;
       if (frequency !== 'all' && r.filingFrequency !== frequency) return false;
       if (q && ![r.clientName, r.gstin, r.codeNo, r.pan, r.tradeName]
         .some(v => (v || '').toLowerCase().includes(q))) return false;

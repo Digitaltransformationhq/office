@@ -1684,6 +1684,14 @@ export const inquiriesAPI = {
     });
   },
 
+  /** Permanently delete finished inquiries. The server skips any still open. */
+  clear: async (ids: Array<string | number>) => {
+    return fetchAPI(`/inquiries/clear${actorParam()}`, {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+  },
+
   updateStatus: async (inquiryId: string, data: any) => {
     return fetchAPI(`/inquiries/${inquiryId}/status`, {
       method: 'PUT',

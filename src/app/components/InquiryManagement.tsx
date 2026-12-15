@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { KPICard } from './KPICard';
 import { ReviewInquiryModalEnhanced } from './ReviewInquiryModalEnhanced';
+import { ConfirmDialog } from './ConfirmDialog';
 import { useToast } from './Toast';
 import { inquiriesAPI } from '../services/api';
 import { useLiveData } from '../hooks/useLiveData';
 import { compareText, sortText } from '../utils/sorting';
 import {
   Search, ChevronDown, ArrowUp, ArrowDown,
-  Inbox, Clock, CheckCircle2, PauseCircle, XCircle, Mail, Phone,
+  Inbox, Clock, CheckCircle2, PauseCircle, XCircle, Mail, Phone, Trash2,
 } from 'lucide-react';
 
 interface InquiryManagementProps {
@@ -16,6 +17,9 @@ interface InquiryManagementProps {
 }
 
 const NAVY = '#1b365d';
+
+/** Decided, so nothing is left to do. Pending and On Hold are never cleared. */
+const FINISHED = ['Approved', 'Converted to Client', 'Rejected'];
 
 const STATUS_STYLE: Record<string, string> = {
   'Pending Review': 'border border-[#f3ddb4] bg-[#FEF4E6] text-[#b7791f]',
@@ -50,7 +54,10 @@ export function InquiryManagement({ userId, userName }: InquiryManagementProps) 
   // away on the sort control.
   const [sortBy, setSortBy] = useState<'date' | 'client' | 'status'>('client');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
-  const { showError } = useToast();
+  // The finished inquiries being confirmed for clearing; null when not asking.
+  const [toClear, setToClear] = useState<any[] | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const { showError, showSuccess } = useToast();
 
   useEffect(() => { loadData(); }, []);
 
@@ -110,6 +117,27 @@ export function InquiryManagement({ userId, userName }: InquiryManagementProps) 
       return dir * byDate || compareText(a.client_name, b.client_name);
     });
 
+  // Only what is on screen: with a filter on, the button clears what it shows.
+  const clearable = filteredInquiries.filter(i => FINISHED.includes(i.status));
+
+  const handleClear = async () => {
+    if (!toClear) return;
+    const ids = toClear.map(i => i.id);
+    setToClear(null);
+    setClearing(true);
+    try {
+      const response = await inquiriesAPI.clear(ids);
+      if (!response.success) throw new Error(response.error || 'Failed to clear inquiries');
+      const cleared = response.data?.cleared ?? 0;
+      showSuccess(`${cleared} ${cleared === 1 ? 'inquiry' : 'inquiries'} cleared.`);
+      await loadData({ silent: true });
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Failed to clear inquiries');
+    } finally {
+      setClearing(false);
+    }
+  };
+
   const count = (s: string) => inquiries.filter(i => i.status === s).length;
 
   return (
@@ -144,6 +172,17 @@ export function InquiryManagement({ userId, userName }: InquiryManagementProps) 
               {hasFilters && (
                 <button onClick={clearFilters} className="rounded-full border border-[#E7EDF4] px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-[#F4F6F9] hover:text-foreground">
                   Clear filters
+                </button>
+              )}
+              {clearable.length > 0 && (
+                <button
+                  onClick={() => setToClear(clearable)}
+                  disabled={clearing}
+                  title="Remove approved, converted and rejected inquiries from the list"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#f3c9c4] px-3 py-1.5 text-xs font-medium text-[#c0392b] transition-colors hover:bg-[#FDECEC] disabled:opacity-50"
+                >
+                  <Trash2 size={13} />
+                  {clearing ? 'Clearing…' : `Clear completed (${clearable.length})`}
                 </button>
               )}
             </div>
@@ -291,6 +330,17 @@ export function InquiryManagement({ userId, userName }: InquiryManagementProps) 
           </>
         )}
       </section>
+
+      {toClear && (
+        <ConfirmDialog
+          title="Clear completed inquiries"
+          message={`Delete ${toClear.length} approved, converted or rejected ${toClear.length === 1 ? 'inquiry' : 'inquiries'}${hasFilters ? ' matching your filters' : ''}?\n\nThey are removed for everyone, along with their messages, and cannot be brought back. Pending and on-hold inquiries stay, and clients already added are not affected.`}
+          confirmLabel="Clear"
+          variant="danger"
+          onConfirm={handleClear}
+          onCancel={() => setToClear(null)}
+        />
+      )}
 
       {showReviewModal && selectedInquiry && (
         <ReviewInquiryModalEnhanced
