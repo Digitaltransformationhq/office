@@ -257,8 +257,8 @@ export function Sidebar({ activeRole, onRoleChange, user, onLogout, isMobileOpen
 
       <div
         className={`
-          h-screen flex flex-col text-white transition-all duration-300
-          ${isMobile ? 'fixed top-0 left-0 z-50 w-64' : compact ? 'w-[76px]' : 'w-64'}
+          flex flex-col text-white transition-all duration-300
+          ${isMobile ? 'h-screen fixed top-0 left-0 z-50 w-64' : compact ? 'h-full w-[76px]' : 'h-full w-64'}
           ${isMobile && !isMobileOpen ? '-translate-x-full' : 'translate-x-0'}
         `}
         style={{ background: 'linear-gradient(180deg, #16305a 0%, #0f2039 55%, #0a1728 100%)' }}

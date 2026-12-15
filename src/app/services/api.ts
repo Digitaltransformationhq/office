@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '/utils/supabase/info';
 import { normalizeRole } from '../utils/roles';
+import { currentUser, isViewOnly, refuseViewOnly } from '../utils/session';
 
 // VITE_API_BASE_URL (in .env.local, never committed) points a local `npm run dev`
 // at a locally running edge function, to try server changes before deploying.
@@ -165,7 +166,11 @@ export function clientSaveError(response: any): string {
   return response?.error || 'Failed to create client';
 }
 
-async function fetchAPI(endpoint: string, options: RequestInit = {}) {
+async function fetchAPI(endpoint: string, options: RequestInit = {}): Promise<any> {
+  // An admin looking at a member's account must not act in the member's name.
+  // Every change goes through here, and every read is a GET.
+  if ((options.method || 'GET').toUpperCase() !== 'GET' && isViewOnly()) return refuseViewOnly();
+
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...options,
     headers: {
@@ -322,14 +327,22 @@ function actorParam(): string {
 }
 
 function actingUserId(): string | undefined {
-  try {
-    return JSON.parse(localStorage.getItem('kaps_user') || '{}')?.id || undefined;
-  } catch {
-    return undefined;
-  }
+  return currentUser()?.id || undefined;
 }
 
 export const usersAPI = {
+  /** Admin only: open a member's account to look at, on the admin's own password. */
+  openAccount: async (userId: string, password: string) => {
+    const result = await fetchAPI(`/users/${encodeURIComponent(userId)}/open-account${actorParam()}`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+    if (!result.success) return result;
+    const role = normalizeRole(result.data?.role);
+    if (!role) return { success: false, error: 'This account has an unrecognized role.' };
+    return { ...result, data: { ...result.data, role } };
+  },
+
   getAll: async () => {
     const result = await fetchAPI('/users');
     return {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { projectId, publicAnonKey } from '/utils/supabase/info';
+import { isViewOnly, refuseViewOnly } from '../utils/session';
 import { Lock, Eye, EyeOff, ShieldCheck, Check } from 'lucide-react';
 
 interface ChangePasswordProps {
@@ -22,6 +23,7 @@ export function ChangePassword({ userEmail, onSuccess }: ChangePasswordProps) {
     setError('');
     setSuccess('');
 
+    if (isViewOnly()) { setError(refuseViewOnly().error); return; }
     if (!currentPassword || !newPassword || !confirmPassword) { setError('All fields are required'); return; }
     if (newPassword.length < 8) { setError('New password must be at least 8 characters long'); return; }
     if (newPassword !== confirmPassword) { setError('New passwords do not match'); return; }

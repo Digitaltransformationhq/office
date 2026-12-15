@@ -9,6 +9,7 @@ import { InquiryApprovalQueue } from './InquiryApprovalQueue';
 import { useTimeAgo } from '../hooks/useTimeAgo';
 import { DailyTodoList } from './DailyTodoList';
 import { useLiveData } from '../hooks/useLiveData';
+import { currentUser as sessionUser } from '../utils/session';
 import { statusColor, statusLabel, statusHex, isAwaitingApproval, isOpenTask, canApproveTask } from '../utils/taskStatus';
 import { sortTasks, sortText } from '../utils/sorting';
 import { ChevronLeft, ChevronRight, ChevronDown, Plus, Users, ClipboardList, Mail, X, Search, CalendarDays } from 'lucide-react';
@@ -114,7 +115,7 @@ export function PartnerDashboard({ user }: PartnerDashboardProps) {
   const [page, setPage] = useState(1);
   useEffect(() => { setPage(1); }, [search, fCategory, fPriority, fStatus]);
 
-  const currentUser = user || JSON.parse(localStorage.getItem('kaps_user') || '{}');
+  const currentUser = user || (sessionUser() || {}) as any;
 
   const extractNumericId = (userId: string): number => {
     if (!userId) return 0;

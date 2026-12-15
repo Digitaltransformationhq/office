@@ -6,6 +6,8 @@ import { usersAPI } from '../services/api';
 import { AddUserModal } from './AddUserModal';
 import { EditUserModal } from './EditUserModal';
 import { ConfirmDialog } from './ConfirmDialog';
+import { OpenAccountModal } from './OpenAccountModal';
+import type { SessionUser } from '../utils/session';
 import { useToast } from './Toast';
 import { UserPlus, Search, ChevronDown } from 'lucide-react';
 import { sortByText } from '../utils/sorting';
@@ -13,7 +15,11 @@ import { useLiveData } from '../hooks/useLiveData';
 
 const NAVY = '#1b365d';
 
-export function UserManagement({ embedded = false }: { embedded?: boolean }) {
+export function UserManagement({ embedded = false, adminId, onOpenAccount }: {
+  embedded?: boolean;
+  adminId?: string;
+  onOpenAccount?: (member: SessionUser) => void;
+}) {
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -23,6 +29,7 @@ export function UserManagement({ embedded = false }: { embedded?: boolean }) {
   const [selected, setSelected] = useState<any>(null);
   const [showDelete, setShowDelete] = useState(false);
   const [toDelete, setToDelete] = useState<any>(null);
+  const [toOpen, setToOpen] = useState<any>(null);
   const { showSuccess, showError } = useToast();
 
   useEffect(() => { load(); }, []);
@@ -60,6 +67,8 @@ export function UserManagement({ embedded = false }: { embedded?: boolean }) {
       setToDelete(null);
     }
   };
+
+  const canOpen = (u: any) => !!onOpenAccount && u.id !== adminId && u.status === 'Active';
 
   const q = search.trim().toLowerCase();
   // A–Z by name, so the staff list stays in one order as people are added.
@@ -120,6 +129,7 @@ export function UserManagement({ embedded = false }: { embedded?: boolean }) {
                         <CardRow label="Status"><Badge variant={user.status === 'Active' ? 'success' : 'default'}>{user.status}</Badge></CardRow>
                         <CardRow label="Last Login">{user.lastLogin ? new Date(user.lastLogin).toLocaleDateString('en-IN') : 'Never'}</CardRow>
                         <div className="flex items-center justify-end gap-2 py-2.5">
+                          {canOpen(user) && <Button size="sm" variant="secondary" onClick={() => setToOpen(user)}>Open account</Button>}
                           <Button size="sm" variant="secondary" onClick={() => { setSelected(user); setShowEdit(true); }}>Edit</Button>
                           <Button size="sm" variant="danger" onClick={() => { setToDelete(user); setShowDelete(true); }} disabled={user.status === 'Inactive'}>
                             {user.status === 'Inactive' ? 'Inactive' : 'Deactivate'}
@@ -155,6 +165,7 @@ export function UserManagement({ embedded = false }: { embedded?: boolean }) {
                       <TableCell>{user.lastLogin ? new Date(user.lastLogin).toLocaleDateString('en-IN') : 'Never'}</TableCell>
                       <TableCell>
                         <div className="flex gap-2">
+                          {canOpen(user) && <Button size="sm" variant="secondary" onClick={() => setToOpen(user)}>Open account</Button>}
                           <Button size="sm" variant="secondary" onClick={() => { setSelected(user); setShowEdit(true); }}>Edit</Button>
                           <Button size="sm" variant="danger" onClick={() => { setToDelete(user); setShowDelete(true); }} disabled={user.status === 'Inactive'}>
                             {user.status === 'Inactive' ? 'Inactive' : 'Deactivate'}
@@ -173,6 +184,9 @@ export function UserManagement({ embedded = false }: { embedded?: boolean }) {
       {showAdd && <AddUserModal onClose={() => setShowAdd(false)} onSuccess={() => { load(); setShowAdd(false); }} />}
       {showEdit && selected && (
         <EditUserModal user={selected} onClose={() => { setShowEdit(false); setSelected(null); }} onSuccess={() => { load(); setShowEdit(false); setSelected(null); }} />
+      )}
+      {toOpen && onOpenAccount && (
+        <OpenAccountModal member={toOpen} onClose={() => setToOpen(null)} onOpened={onOpenAccount} />
       )}
       {showDelete && toDelete && (
         <ConfirmDialog

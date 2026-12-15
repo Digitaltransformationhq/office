@@ -38,6 +38,8 @@ import { RevenueShare } from './components/RevenueShare';
 import { ClientApprovalQueue } from './components/ClientApprovalQueue';
 import { DocumentMovementManager } from './components/DocumentMovementManager';
 import { ClientUploads } from './components/ClientUploads';
+import { ViewingAsBanner } from './components/ViewingAsBanner';
+import { currentUser, isViewOnly, signedInUser, startViewing, stopViewing } from './utils/session';
 
 interface User {
   id: string;
@@ -73,15 +75,15 @@ export default function App() {
   };
 
   useEffect(() => {
-    const savedUser = localStorage.getItem('kaps_user');
+    const savedUser = currentUser();
     if (savedUser) {
-      const parsedUser = JSON.parse(savedUser);
-      setUser(parsedUser);
-      setActiveView(parsedUser.role);
+      setUser(savedUser);
+      setActiveView(savedUser.role);
     }
   }, []);
 
   const handleLogin = (loggedInUser: User) => {
+    stopViewing();
     setUser(loggedInUser);
     setActiveView(loggedInUser.role);
     localStorage.setItem('kaps_user', JSON.stringify(loggedInUser));
@@ -90,7 +92,7 @@ export default function App() {
   // Auto-enable browser push once a user is active (asks for permission the
   // first time only; if already granted it silently refreshes the subscription).
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || isViewOnly()) return;
     if (pushPermission() === 'unsupported') return;
     enablePush(user.id).catch(() => { /* best-effort */ });
   }, [user?.id]);
@@ -98,7 +100,26 @@ export default function App() {
   const handleLogout = () => {
     setUser(null);
     setActiveView('');
+    stopViewing();
     localStorage.removeItem('kaps_user');
+  };
+
+  // Admin opens a member's account, view-only, after the server has checked the
+  // admin's password and recorded it (OpenAccountModal).
+  const viewing = !!user && isViewOnly();
+  const openAccount = (member: User) => {
+    if (user?.role !== 'admin' || viewing) return;
+    startViewing(member, user.id);
+    setClientToOpen(null);
+    setUser(member);
+    setActiveView(member.role);
+  };
+  const returnToAdmin = () => {
+    stopViewing();
+    const admin = signedInUser();
+    setClientToOpen(null);
+    setUser(admin);
+    setActiveView(admin ? 'team-tasks' : '');
   };
 
   // Navigate to a view and record it in browser history so the mobile / browser
@@ -243,7 +264,7 @@ export default function App() {
       case 'task-mis':
         return user ? <TaskMIS user={user} /> : null;
       case 'team-tasks':
-        return <TeamTasks user={user || undefined} />;
+        return <TeamTasks user={user || undefined} onOpenAccount={viewing ? undefined : openAccount} />;
       case 'billing':
         return <Billing user={user || undefined} />;
       case 'billing-reports':
@@ -390,8 +411,11 @@ export default function App() {
   }
 
   return (
-    <ToastProvider>
-      <div className="flex h-screen bg-background overflow-hidden">
+    // Keyed by user so switching accounts reloads every screen from scratch.
+    <ToastProvider key={user.id}>
+      <div className="flex h-screen flex-col overflow-hidden">
+      {viewing && <ViewingAsBanner name={user.name} onReturn={returnToAdmin} />}
+      <div className="flex min-h-0 flex-1 bg-background overflow-hidden">
         <Sidebar
           activeRole={activeView || user.role}
           onRoleChange={handleViewChange}
@@ -419,8 +443,10 @@ export default function App() {
           </main>
         </div>
       </div>
-      {/* Urgent announcements cover every screen until acknowledged. */}
-      <UrgentAlertOverlay user={user} />
+      </div>
+      {/* Urgent announcements cover every screen until acknowledged. Not while
+          viewing: only the member can acknowledge their own. */}
+      {!viewing && <UrgentAlertOverlay user={user} />}
     </ToastProvider>
   );
 }

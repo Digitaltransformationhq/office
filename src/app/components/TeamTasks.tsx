@@ -6,6 +6,7 @@ import { useLiveData } from '../hooks/useLiveData';
 import { isOpenTask, TASK_STATUS } from '../utils/taskStatus';
 import { sortByText } from '../utils/sorting';
 import { TeamWorkloadModal } from './TeamWorkloadModal';
+import type { SessionUser } from '../utils/session';
 
 interface Task {
   id: string;
@@ -56,7 +57,11 @@ function workload(n: number) {
   return { label: 'Light', cls: 'bg-[rgba(78,167,46,0.12)] text-[#3d8a22]' };
 }
 
-export function TeamTasks({ user }: { user?: { id: string; name: string; email: string; role: string } }) {
+export function TeamTasks({ user, onOpenAccount }: {
+  user?: { id: string; name: string; email: string; role: string };
+  /** Admin only: show a member's account, view-only. */
+  onOpenAccount?: (member: SessionUser) => void;
+}) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,7 +130,7 @@ export function TeamTasks({ user }: { user?: { id: string; name: string; email: 
         </div>
       )}
 
-      {isAdmin && tab === 'users' && <UserManagement embedded />}
+      {isAdmin && tab === 'users' && <UserManagement embedded adminId={user?.id} onOpenAccount={onOpenAccount} />}
 
       {(!isAdmin || tab === 'workload') && (
         loading ? (

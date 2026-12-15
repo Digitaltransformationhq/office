@@ -152,6 +152,8 @@ export function LoginHistoryAdmin() {
               <tbody>
                 {rows.map((login) => {
                   const ok = login.status === 'success';
+                  // Written by the server's open-account route, not a sign-in by the member.
+                  const byAdmin = String(login.id).startsWith('adminview:');
                   return (
                     <tr key={login.id} className="border-b border-[#EFF3F8] transition-colors hover:bg-[#F9FBFD]">
                       <td className="px-4 py-3">
@@ -190,7 +192,7 @@ export function LoginHistoryAdmin() {
                             ? 'border border-[#c9e6ba] bg-[rgba(78,167,46,0.12)] text-[#3d8a22]'
                             : 'border border-[#f3c9c4] bg-[#FDECEC] text-[#c0392b]'
                         }`}>
-                          {ok ? <Check size={11} /> : <X size={11} />} {ok ? 'Success' : 'Failed'}
+                          {ok ? <Check size={11} /> : <X size={11} />} {byAdmin ? (ok ? 'Opened by admin' : 'Admin open failed') : ok ? 'Success' : 'Failed'}
                         </span>
                       </td>
                     </tr>

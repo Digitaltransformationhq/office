@@ -1433,6 +1433,64 @@ const PRIVILEGED = ['admin', 'partner', 'director'];
 const isPrivileged = (role: unknown) =>
   PRIVILEGED.includes(String(role || '').trim().toLowerCase());
 
+/**
+ * Open a member's account to look at it, for when they cannot give their
+ * password. Takes the admin's own password, never touches the member's, and
+ * does not open the account unless the use was recorded.
+ *
+ * Recorded in login_history against the member, with who opened it in
+ * `location`; the `adminview:` id prefix is what Login History labels it by.
+ *
+ * View-only is enforced by the app (fetchAPI), not here: the API identifies
+ * callers by the id they send and has no sessions to restrict.
+ */
+app.post('/make-server-0abfa7cf/users/:userId/open-account', async (c) => {
+  try {
+    const { data: admin, error: adminError } = await supabase.from('users')
+      .select('id, name, role, status, password').eq('id', c.req.query('actedById') || '').maybeSingle();
+    if (adminError) throw adminError;
+    if (!admin || !isAdminRole(admin.role) || admin.status !== 'Active') {
+      return c.json({ success: false, error: 'Only an active admin can open another account' }, 403);
+    }
+
+    const { data: member, error: memberError } = await supabase.from('users')
+      .select('id, name, email, role, status').eq('id', c.req.param('userId')).maybeSingle();
+    if (memberError) throw memberError;
+    if (!member || member.status !== 'Active') {
+      return c.json({ success: false, error: 'This account is not active' }, 404);
+    }
+    if (member.id === admin.id) {
+      return c.json({ success: false, error: 'This is your own account' }, 400);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const passwordOk = typeof body.password === 'string' && !!body.password &&
+      await verifyPassword(body.password, admin.password);
+
+    const { error: logError } = await supabase.from('login_history').insert([{
+      id: `adminview:${crypto.randomUUID()}`,
+      user_id: member.id,
+      user_name: member.name,
+      user_email: member.email,
+      location: `${passwordOk ? 'Opened' : 'Attempted'} by ${admin.name} (admin, view only)`,
+      ip_address: (c.req.header('x-forwarded-for') || '').split(',')[0].trim() || null,
+      user_agent: c.req.header('user-agent') || null,
+      status: passwordOk ? 'success' : 'failed',
+    }]);
+
+    if (!passwordOk) return c.json({ success: false, error: 'Incorrect admin password' }, 403);
+    if (logError) throw logError;
+
+    return c.json({
+      success: true,
+      data: { id: member.id, name: member.name, email: member.email, role: member.role },
+    });
+  } catch (error) {
+    console.log('Error opening account:', error);
+    return c.json({ success: false, error: 'Failed to open account' }, 500);
+  }
+});
+
 app.put('/make-server-0abfa7cf/users/:userId', async (c) => {
   try {
     const userId = c.req.param('userId');
