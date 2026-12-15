@@ -1434,15 +1434,15 @@ const isPrivileged = (role: unknown) =>
   PRIVILEGED.includes(String(role || '').trim().toLowerCase());
 
 /**
- * Open a member's account to look at it, for when they cannot give their
+ * Open a member's account, for when they cannot give their
  * password. Takes the admin's own password, never touches the member's, and
  * does not open the account unless the use was recorded.
  *
  * Recorded in login_history against the member, with who opened it in
  * `location`; the `adminview:` id prefix is what Login History labels it by.
  *
- * View-only is enforced by the app (fetchAPI), not here: the API identifies
- * callers by the id they send and has no sessions to restrict.
+ * Changes the admin then makes are saved as the member's own; only the opening
+ * is recorded here.
  */
 app.post('/make-server-0abfa7cf/users/:userId/open-account', async (c) => {
   try {
@@ -1472,7 +1472,7 @@ app.post('/make-server-0abfa7cf/users/:userId/open-account', async (c) => {
       user_id: member.id,
       user_name: member.name,
       user_email: member.email,
-      location: `${passwordOk ? 'Opened' : 'Attempted'} by ${admin.name} (admin, view only)`,
+      location: `${passwordOk ? 'Opened' : 'Attempted'} by ${admin.name} (admin)`,
       ip_address: (c.req.header('x-forwarded-for') || '').split(',')[0].trim() || null,
       user_agent: c.req.header('user-agent') || null,
       status: passwordOk ? 'success' : 'failed',

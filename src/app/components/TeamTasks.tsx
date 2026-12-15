@@ -59,7 +59,7 @@ function workload(n: number) {
 
 export function TeamTasks({ user, onOpenAccount }: {
   user?: { id: string; name: string; email: string; role: string };
-  /** Admin only: show a member's account, view-only. */
+  /** Admin only: open a member's account. */
   onOpenAccount?: (member: SessionUser) => void;
 }) {
   const [tasks, setTasks] = useState<Task[]>([]);

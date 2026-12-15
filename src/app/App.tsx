@@ -39,7 +39,7 @@ import { ClientApprovalQueue } from './components/ClientApprovalQueue';
 import { DocumentMovementManager } from './components/DocumentMovementManager';
 import { ClientUploads } from './components/ClientUploads';
 import { ViewingAsBanner } from './components/ViewingAsBanner';
-import { currentUser, isViewOnly, signedInUser, startViewing, stopViewing } from './utils/session';
+import { currentUser, isViewingMember, signedInUser, startViewing, stopViewing } from './utils/session';
 
 interface User {
   id: string;
@@ -92,7 +92,7 @@ export default function App() {
   // Auto-enable browser push once a user is active (asks for permission the
   // first time only; if already granted it silently refreshes the subscription).
   useEffect(() => {
-    if (!user?.id || isViewOnly()) return;
+    if (!user?.id || isViewingMember()) return;
     if (pushPermission() === 'unsupported') return;
     enablePush(user.id).catch(() => { /* best-effort */ });
   }, [user?.id]);
@@ -104,9 +104,9 @@ export default function App() {
     localStorage.removeItem('kaps_user');
   };
 
-  // Admin opens a member's account, view-only, after the server has checked the
+  // Admin opens a member's account, to see and edit, after the server has checked the
   // admin's password and recorded it (OpenAccountModal).
-  const viewing = !!user && isViewOnly();
+  const viewing = !!user && isViewingMember();
   const openAccount = (member: User) => {
     if (user?.role !== 'admin' || viewing) return;
     startViewing(member, user.id);

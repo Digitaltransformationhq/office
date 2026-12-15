@@ -4,7 +4,7 @@
  * Normally that is the signed-in user in localStorage. When an admin opens a
  * member's account it is the member, held in sessionStorage so that only this
  * tab changes: the admin's other tabs stay the admin's, and closing this one
- * ends it. While it lasts the app is view-only (see fetchAPI in services/api).
+ * ends it. Changes made meanwhile are saved as the member's.
  */
 export interface SessionUser {
   id: string;
@@ -15,10 +15,6 @@ export interface SessionUser {
 
 const USER_KEY = 'kaps_user';
 const VIEW_KEY = 'kaps_view_as';
-
-/** Fired when a change is refused because a member's account is being viewed. */
-export const VIEW_ONLY_EVENT = 'kaps-view-only-blocked';
-export const VIEW_ONLY_MESSAGE = 'View only: nothing was saved. Return to admin to make changes.';
 
 function read(storage: Storage, key: string): any {
   try { return JSON.parse(storage.getItem(key) || 'null'); } catch { return null; }
@@ -35,7 +31,7 @@ export function viewedMember(): SessionUser | null {
   return admin?.role === 'admin' && admin.id === view.adminId ? view.member : null;
 }
 
-export const isViewOnly = () => viewedMember() !== null;
+export const isViewingMember = () => viewedMember() !== null;
 
 /** Whose screens to show: the viewed member if there is one. */
 export const currentUser = (): SessionUser | null => viewedMember() || signedInUser();
@@ -45,9 +41,3 @@ export function startViewing(member: SessionUser, adminId: string) {
 }
 
 export const stopViewing = () => sessionStorage.removeItem(VIEW_KEY);
-
-/** Refuse a change, and let the banner say so even if the screen does not. */
-export function refuseViewOnly() {
-  window.dispatchEvent(new Event(VIEW_ONLY_EVENT));
-  return { success: false, code: 'VIEW_ONLY', error: VIEW_ONLY_MESSAGE, message: VIEW_ONLY_MESSAGE };
-}

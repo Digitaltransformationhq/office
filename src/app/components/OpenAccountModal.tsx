@@ -3,7 +3,7 @@ import { usersAPI } from '../services/api';
 import type { SessionUser } from '../utils/session';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 
-/** Asks for the admin's own password, then opens the member's account view-only. */
+/** Asks for the admin's own password, then opens the member's account. */
 export function OpenAccountModal({ member, onClose, onOpened }: {
   member: { id: string; name: string };
   onClose: () => void;
@@ -38,8 +38,9 @@ export function OpenAccountModal({ member, onClose, onOpened }: {
         <DialogHeader>
           <DialogTitle>Open {member.name}'s account?</DialogTitle>
           <DialogDescription>
-            You will see what {member.name} sees, but cannot change anything. Their password stays
-            the same, and this is recorded in Login History.
+            You will see what {member.name} sees and can make changes. Changes are saved under{' '}
+            {member.name}'s name. Their password stays the same, and opening the account is
+            recorded in Login History.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">

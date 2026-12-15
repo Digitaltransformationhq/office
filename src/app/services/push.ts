@@ -1,5 +1,5 @@
 import { projectId, publicAnonKey } from '/utils/supabase/info';
-import { isViewOnly } from '../utils/session';
+import { isViewingMember } from '../utils/session';
 
 const BASE = `https://${projectId}.supabase.co/functions/v1/make-server-0abfa7cf`;
 
@@ -59,7 +59,7 @@ export function pushPermission(): NotificationPermission | 'unsupported' {
 /** Register the SW, request permission, subscribe, and save the subscription. */
 export async function enablePush(userId: string): Promise<{ ok: boolean; reason?: string }> {
   // The admin's device must not start receiving the viewed member's notifications.
-  if (isViewOnly()) return { ok: false, reason: 'view-only' };
+  if (isViewingMember()) return { ok: false, reason: 'viewing-member' };
   const native = nativePush();
   if (native) return native.enable(userId);
   if (!pushSupported()) return { ok: false, reason: 'unsupported' };
