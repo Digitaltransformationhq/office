@@ -1,5 +1,8 @@
 # Password Management Features - Setup Guide
 
+> **Out of date (December 2026).** Reset by OTP has been removed. See
+> [login-security.md](login-security.md) for how sign-in and forgotten passwords work now.
+
 ## Overview
 
 Your KAPS & Co. system now has complete password management capabilities:

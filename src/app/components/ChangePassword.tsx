@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { projectId, publicAnonKey } from '/utils/supabase/info';
+import { loginAPI } from '../services/api';
 import { Lock, Eye, EyeOff, ShieldCheck, Check } from 'lucide-react';
 
 interface ChangePasswordProps {
@@ -29,24 +29,7 @@ export function ChangePassword({ userEmail, onSuccess }: ChangePasswordProps) {
 
     setLoading(true);
     try {
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-0abfa7cf/change-password`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${publicAnonKey}` },
-          body: JSON.stringify({ email: userEmail, currentPassword, newPassword }),
-        }
-      );
-
-      const contentType = response.headers.get('content-type');
-      if (!contentType || !contentType.includes('application/json')) {
-        const text = await response.text();
-        console.error('Non-JSON response:', text);
-        setError('Server error. Please ensure you have run the database migration (database-password-features.sql)');
-        return;
-      }
-
-      const data = await response.json();
+      const data = await loginAPI.changePassword(userEmail, currentPassword, newPassword);
       if (data.success) {
         setSuccess('Password changed successfully!');
         setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
@@ -56,7 +39,7 @@ export function ChangePassword({ userEmail, onSuccess }: ChangePasswordProps) {
       }
     } catch (err) {
       console.error('Change password error:', err);
-      setError('Failed to change password. Please ensure you have run the database migration first.');
+      setError('Could not change the password. Check your internet and try again.');
     } finally {
       setLoading(false);
     }

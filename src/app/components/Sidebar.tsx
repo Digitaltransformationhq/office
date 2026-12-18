@@ -4,7 +4,7 @@ import {
   BarChart3, Settings as SettingsIcon, Building2, Calendar, Megaphone,
   FolderOpen, ClipboardCheck, CalendarDays, FileText, CalendarClock,
   MessageCircle, HelpCircle, Database, Menu, ReceiptText, Landmark, Banknote,
-  X, Calculator, FileUp, type LucideIcon,
+  X, Calculator, FileUp, FolderLock, type LucideIcon,
 } from 'lucide-react';
 import {
   normalizeRole, roleLabel, isApproverRole,
@@ -54,6 +54,7 @@ const ICONS: Record<string, LucideIcon> = {
   documents: FileText,
   'docs-manager': FolderOpen,
   'client-uploads': FileUp,
+  'document-vault': FolderLock,
   'due-dates': CalendarClock,
   chat: MessageCircle,
   queries: HelpCircle,
@@ -105,7 +106,7 @@ export function Sidebar({ activeRole, onRoleChange, user, onLogout, isMobileOpen
   // Files clients send through their upload link. Not the Document Register,
   // which logs papers handed over at the office; the two sit side by side.
   const clientUploadItems: MenuItem[] = canAccessClientUploads(user)
-    ? [{ label: 'Client Uploads', id: 'client-uploads' }] : [];
+    ? [{ label: 'Client Uploads', id: 'client-uploads' }, { label: 'Document Vault', id: 'document-vault' }] : [];
 
   const deskItems: MenuItem[] = [
     ...(canAccessClients(user) ? [{ label: 'Clients', id: 'clients' }] : []),

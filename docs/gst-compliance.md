@@ -285,9 +285,8 @@ What the current setup does and does not give you:
   every page payload.
 - Row Level Security is on, and all access goes through the edge function on the
   service role key — the browser's anon key cannot read the table directly.
-- There is **no per-role restriction yet.** Anyone the app lets call the
-  endpoint can fetch a password. Deciding who may is an open question, flagged
-  and deliberately not guessed at.
+- The server gives a password only to the people who can open the GST section:
+  admin, partners, directors and the GST desk. No screen asks for one yet.
 
 Worth knowing regardless of what this system does: the sheet reuses a handful of
 passwords across many registrations — the two most common account for 35 of the

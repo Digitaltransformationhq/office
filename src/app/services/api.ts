@@ -1,6 +1,6 @@
 import { projectId, publicAnonKey } from '/utils/supabase/info';
 import { normalizeRole } from '../utils/roles';
-import { currentUser } from '../utils/session';
+import { clearSessionToken, currentUser, endSession, saveSessionToken, sessionHeaders, sessionToken } from '../utils/session';
 
 // VITE_API_BASE_URL (in .env.local, never committed) points a local `npm run dev`
 // at a locally running edge function, to try server changes before deploying.
@@ -167,11 +167,13 @@ export function clientSaveError(response: any): string {
 }
 
 async function fetchAPI(endpoint: string, options: RequestInit = {}): Promise<any> {
+  const token = sessionToken();
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${publicAnonKey}`,
+      ...sessionHeaders(),
       ...options.headers,
     },
   });
@@ -190,6 +192,10 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}): Promise<an
         : `The server returned an unexpected response (HTTP ${response.status}). Please try again later.`,
     };
   }
+
+  if (data?.code === 'SESSION_REQUIRED') endSession(token);
+  // Changing your own password ends the old token and returns a new one.
+  if (data?.success && data.sessionToken) saveSessionToken(data.sessionToken);
 
   if (!response.ok) {
     console.error(`API Error (${endpoint}):`, data);
@@ -305,8 +311,8 @@ export const tasksAPI = {
  * Read here rather than passed down from a dozen components: every one of them
  * would have to be given the current user and remember to forward it, and the
  * one that forgot would fail with a 403 nobody could explain. The server does
- * not trust this value — it looks the id up and reads the real role — so the
- * worst a tampered one does is name somebody who cannot do the thing either.
+ * not trust this value: it must be the person the session token proves, or, for
+ * an admin working in a member's account, that member.
  */
 /**
  * The acting user as a query-string fragment, ready to append.
@@ -356,12 +362,10 @@ export const usersAPI = {
   },
 
   create: async (user: any) => {
-    console.log('usersAPI.create called with:', user);
     const result = await fetchAPI(`/users${actorParam()}`, {
       method: 'POST',
       body: JSON.stringify(user),
     });
-    console.log('usersAPI.create result:', result);
 
     // Check if result indicates failure
     if (!result.success) {
@@ -553,6 +557,34 @@ export interface ClientUploadLinkRow {
   firmName: string;
   status: string;
   link: { token: string; active: boolean; createdAt: string; createdByName: string; lastUsedAt: string | null } | null;
+  whatsapp: ClientWhatsApp;
+}
+
+/** A client's WhatsApp consent and number (docs/whatsapp.md). */
+export interface ClientWhatsApp {
+  /** 91XXXXXXXXXX, or '' when the client has no usable mobile number. */
+  number: string;
+  optIn: boolean;
+  optInAt: string | null;
+  optInByName: string;
+  optedOutAt: string | null;
+  last: {
+    direction: 'out' | 'in'; template: string | null;
+    status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'received';
+    error: string | null; at: string;
+  } | null;
+}
+
+export interface WhatsAppMessage {
+  id: string;
+  direction: 'out' | 'in';
+  template: string | null;
+  body: string;
+  status: string;
+  error: string | null;
+  sentByName: string;
+  createdAt: string;
+  statusAt: string;
 }
 
 /** What the client's own page sees: names of what they sent, never the files. */
@@ -663,7 +695,7 @@ export const clientUploadsAPI = {
     }),
 
   getLinks: () => fetchAPI(`/client-upload-links${actorParam()}`) as Promise<{
-    success: boolean; error?: string; data?: { canManage: boolean; clients: ClientUploadLinkRow[] };
+    success: boolean; error?: string; data?: { canManage: boolean; whatsappReady?: boolean; clients: ClientUploadLinkRow[] };
   }>,
 
   /** Creates the client's link, or with `regenerate` replaces it (partners and admin). */
@@ -678,6 +710,147 @@ export const clientUploadsAPI = {
       method: 'PUT',
       body: JSON.stringify({ active }),
     }),
+};
+
+// ============================================
+// DOCUMENT VAULT — docs/document-vault.md
+// ============================================
+// The only calls that prove who is signed in, with the token from login.
+
+export interface VaultClient { id: string; name: string; hasPan: boolean; numberConfirmed: boolean }
+
+export interface VaultDocument {
+  id: string;
+  docType: string;
+  period: string | null;
+  title: string;
+  label: string;
+  fileName: string;
+  sizeBytes: number;
+  /** The client can get it on WhatsApp. */
+  share: boolean;
+  uploadedByName: string;
+  uploadedAt: string;
+}
+
+/** A document a client asked for that WhatsApp could not send at once. */
+export interface VaultRequest {
+  id: string;
+  clientId: string;
+  clientName: string;
+  number: string;
+  docType: string;
+  period: string | null;
+  label: string;
+  /** 'ready': uploaded, and goes when the client next writes. */
+  status: 'open' | 'ready';
+  verified: boolean;
+  note: string;
+  createdAt: string;
+}
+
+const vaultFetch = async (endpoint: string, options: RequestInit = {}) => {
+  try {
+    return await fetchAPI(endpoint, { ...options, headers: { 'x-kaps-session': sessionToken() } });
+  } catch {
+    // A server without the vault refuses the session header, which the browser
+    // reports just like having no internet.
+    const serverIsUp = await fetch(`${API_BASE_URL}/health`, { headers: { Authorization: `Bearer ${publicAnonKey}` } })
+      .then(r => r.ok, () => false);
+    return {
+      success: false,
+      error: serverIsUp
+        ? 'The Document Vault is not on the server yet. The server needs to be updated first.'
+        : 'Could not reach the server. Check your internet and try again.',
+    };
+  }
+};
+
+const VAULT_MIME: Record<string, string> = {
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  jpeg: 'image/jpeg', jpg: 'image/jpeg', pdf: 'application/pdf', png: 'image/png',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+
+export const documentVaultAPI = {
+  getOverview: () => vaultFetch('/client-documents') as Promise<{
+    success: boolean; error?: string; data?: { clients: VaultClient[]; requests: VaultRequest[] };
+  }>,
+
+  getDocuments: (clientId: string) => vaultFetch(`/client-documents/client/${encodeURIComponent(clientId)}`) as Promise<{
+    success: boolean; error?: string; data?: VaultDocument[];
+  }>,
+
+  /** Store a file, and answer the client if they were waiting for it. */
+  upload: async (file: File, meta: {
+    clientId: string; docType: string; period: string | null; title: string; share: boolean; requestId?: string;
+  }): Promise<{ success: boolean; error?: string; data?: { outcome: string } }> => {
+    const details = { ...meta, fileName: file.name, sizeBytes: file.size };
+    const start = await vaultFetch('/client-documents/start', { method: 'POST', body: JSON.stringify(details) });
+    if (!start.success) return start;
+
+    const path = String(start.data.path).split('/').map(encodeURIComponent).join('/');
+    const url = `https://${projectId}.supabase.co/storage/v1/object/upload/sign/client-documents/${path}?token=${encodeURIComponent(start.data.token)}`;
+    // WhatsApp refuses a file whose type is missing, as some computers leave it.
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const form = new FormData();
+    form.append('cacheControl', '0');
+    form.append('', new File([file], file.name, { type: VAULT_MIME[ext] || file.type }));
+    let put: Response;
+    try {
+      put = await fetch(url, { method: 'PUT', body: form, headers: { 'x-upsert': 'false' } });
+    } catch {
+      return { success: false, error: 'The upload was interrupted. Check your internet and try again.' };
+    }
+    if (!put.ok) return { success: false, error: `The upload failed (HTTP ${put.status}). Please try again.` };
+
+    return vaultFetch('/client-documents/finish', { method: 'POST', body: JSON.stringify({ ...details, path: start.data.path }) });
+  },
+
+  fileUrl: (id: string) => vaultFetch(`/client-documents/${encodeURIComponent(id)}/file`) as Promise<{
+    success: boolean; error?: string; data?: { url: string };
+  }>,
+
+  setShare: (id: string, share: boolean) => vaultFetch(`/client-documents/${encodeURIComponent(id)}`, {
+    method: 'PUT', body: JSON.stringify({ share }),
+  }) as Promise<{ success: boolean; error?: string }>,
+
+  remove: (id: string) => vaultFetch(`/client-documents/${encodeURIComponent(id)}`, { method: 'DELETE' }) as Promise<{
+    success: boolean; error?: string;
+  }>,
+
+  closeRequest: (id: string) => vaultFetch(`/client-document-requests/${encodeURIComponent(id)}/close`, { method: 'PUT' }) as Promise<{
+    success: boolean; error?: string;
+  }>,
+};
+
+// ============================================
+// WHATSAPP (Cloud API) — docs/whatsapp.md
+// ============================================
+
+export const whatsappAPI = {
+  /** Record the client's consent (or withdraw it), and/or the number to use. */
+  updateClient: (clientId: string, changes: { optIn?: boolean; number?: string }) =>
+    fetchAPI(`/whatsapp/clients/${encodeURIComponent(clientId)}${actorParam()}`, {
+      method: 'PUT',
+      body: JSON.stringify(changes),
+    }) as Promise<{ success: boolean; error?: string }>,
+
+  /** Send the client their upload link as an approved WhatsApp template. */
+  sendUploadLink: (clientId: string) =>
+    fetchAPI(`/whatsapp/send-upload-link${actorParam()}`, {
+      method: 'POST',
+      body: JSON.stringify({ clientId }),
+    }) as Promise<{ success: boolean; error?: string }>,
+
+  getMessages: (clientId: string) => {
+    const query = actorParam();
+    return fetchAPI(`/whatsapp/messages${query}${query ? '&' : '?'}clientId=${encodeURIComponent(clientId)}`) as Promise<{
+      success: boolean; error?: string; data?: WhatsAppMessage[];
+    }>;
+  },
 };
 
 // ============================================
@@ -1527,13 +1700,26 @@ export const loginAPI = {
     latitude?: number;
     longitude?: number;
   }) => {
-    return fetchAPI('/login', {
+    const result = await fetchAPI('/login', {
       method: 'POST',
       body: JSON.stringify(credentials),
     });
+    // Kept apart from the user's details, which screens read and pass around.
+    if (result.success && result.data) {
+      const { sessionToken: token, ...user } = result.data;
+      if (token) saveSessionToken(token); else clearSessionToken();
+      return { ...result, data: user };
+    }
+    return result;
   },
 
-  /** Every user's sign-ins. Admin only, enforced in the UI. */
+  changePassword: (email: string, currentPassword: string, newPassword: string) =>
+    fetchAPI('/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, currentPassword, newPassword }),
+    }),
+
+  /** Every user's sign-ins. Admin only. */
   getAllLoginHistory: async () => {
     return fetchAPI('/login-history');
   },

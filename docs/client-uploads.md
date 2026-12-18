@@ -73,9 +73,12 @@ To remove the feature completely, see `supabase/sql/remove-client-uploads.sql`.
 | Rules: months, cut-off, file types | `src/app/utils/clientUploads.ts` |
 | Server | the CLIENT UPLOADS block at the end of `supabase/functions/server/index.tsx` |
 
+## WhatsApp
+
+Upload links can be sent on WhatsApp, and clients who have not confirmed
+last month get automatic reminders. See `docs/whatsapp.md`.
+
 ## Not built yet
 
-- Automatic reminders to clients who miss the cut-off. For now, the inbox
-  filter "Past cut-off, not confirmed" shows whom to chase.
 - Login-based client portal and mobile app screen.
 - Reading invoice details (GSTIN, amount) out of the files.

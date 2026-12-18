@@ -1,12 +1,12 @@
 import { projectId, publicAnonKey } from '/utils/supabase/info';
-import { isViewingMember } from '../utils/session';
+import { isViewingMember, sessionHeaders } from '../utils/session';
 
 const BASE = `https://${projectId}.supabase.co/functions/v1/make-server-0abfa7cf`;
 
 function post(path: string, body: any) {
   return fetch(`${BASE}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publicAnonKey}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publicAnonKey}`, ...sessionHeaders() },
     body: JSON.stringify(body),
   }).then(r => r.json());
 }

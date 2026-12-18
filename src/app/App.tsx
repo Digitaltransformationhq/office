@@ -38,8 +38,9 @@ import { RevenueShare } from './components/RevenueShare';
 import { ClientApprovalQueue } from './components/ClientApprovalQueue';
 import { DocumentMovementManager } from './components/DocumentMovementManager';
 import { ClientUploads } from './components/ClientUploads';
+import { DocumentVault } from './components/DocumentVault';
 import { ViewingAsBanner } from './components/ViewingAsBanner';
-import { currentUser, isViewingMember, signedInUser, startViewing, stopViewing } from './utils/session';
+import { currentUser, isViewingMember, signedInUser, startViewing, stopViewing, clearSessionToken, onSessionEnded } from './utils/session';
 
 interface User {
   id: string;
@@ -53,6 +54,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<string>('');
   const [clientToOpen, setClientToOpen] = useState<string | null>(null);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [signInNotice, setSignInNotice] = useState('');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   // Refs so the (once-registered) popstate handler always reads current values.
@@ -84,6 +86,7 @@ export default function App() {
 
   const handleLogin = (loggedInUser: User) => {
     stopViewing();
+    setSignInNotice('');
     setUser(loggedInUser);
     setActiveView(loggedInUser.role);
     localStorage.setItem('kaps_user', JSON.stringify(loggedInUser));
@@ -102,7 +105,15 @@ export default function App() {
     setActiveView('');
     stopViewing();
     localStorage.removeItem('kaps_user');
+    clearSessionToken();
   };
+
+  // The server no longer accepts this sign-in: a week has passed, or the password
+  // or the account changed.
+  useEffect(() => onSessionEnded(() => {
+    handleLogout();
+    setSignInNotice('Please sign in again to continue.');
+  }), []);
 
   // Admin opens a member's account, to see and edit, after the server has checked the
   // admin's password and recorded it (OpenAccountModal).
@@ -307,6 +318,10 @@ export default function App() {
         if (user && canAccessClientUploads(user)) return <ClientUploads user={user} />;
         if (user) setActiveView(user.role);
         return null;
+      case 'document-vault':
+        if (user && canAccessClientUploads(user)) return <DocumentVault />;
+        if (user) setActiveView(user.role);
+        return null;
       case 'approvals':
         if (user && isApproverRole(user.role)) return <ClientApprovalQueue />;
         if (user) setActiveView(user.role);
@@ -407,7 +422,7 @@ export default function App() {
     if (showForgotPassword) {
       return <ForgotPassword onBack={() => setShowForgotPassword(false)} />;
     }
-    return <Login onLogin={handleLogin} onForgotPassword={() => setShowForgotPassword(true)} />;
+    return <Login notice={signInNotice} onLogin={handleLogin} onForgotPassword={() => setShowForgotPassword(true)} />;
   }
 
   return (

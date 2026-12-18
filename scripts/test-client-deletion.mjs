@@ -19,6 +19,7 @@ async function run({ actorId = 'admin-id', role = 'admin', status = 'Active', pa
   vm.runInNewContext(code, {
     app: { delete: (_path, callback) => { handler = callback; } },
     console: { log() {} },
+    actingId: () => actorId,
     isAdminRole: role => (role || '').trim().toLowerCase() === 'admin',
     verifyPassword: async (plain, stored) => plain === stored,
     broadcastChange: async topic => events.push(topic),

@@ -15,6 +15,7 @@ const { code } = await transform(snippet + '\nglobalThis.deleteClient = clientsA
 async function request(response) {
   const context = vm.createContext({
     API_BASE_URL: 'https://example.invalid', publicAnonKey: 'test-key',
+    sessionToken: () => 'token', sessionHeaders: () => ({ 'x-kaps-session': 'token' }),
     actorParam: () => '?actedById=admin',
     console: { error() {} },
     fetch: async (_url, options) => {

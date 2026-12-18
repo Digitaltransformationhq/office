@@ -4,8 +4,13 @@ import { logger } from "npm:hono/logger";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import * as kvStore from "./kv_store.tsx";
 import { carryForwardDiscontinuedFilings, gstClientVisibleInYear, gstFinancialYearMonths } from './gstLifecycle.ts';
+import { cut, optionId, plainWords, planMenuReply, type DocumentWant, type MenuReply } from './waMenu.ts';
+import {
+  DOCUMENT_TYPES, IMAGE_EXTENSIONS, IMAGE_MAX_BYTES, MENU_TYPES, VAULT_EXTENSIONS, VAULT_MAX_BYTES,
+  cleanPeriod, documentLabel, isPanAnswer, panMatches,
+} from './vault.ts';
 
-const app = new Hono();
+const app = new Hono<{ Variables: { staff: any; actorId: string } }>();
 
 // Create Supabase client
 const supabase = createClient(
@@ -405,12 +410,69 @@ app.use(
   "/*",
   cors({
     origin: "*",
-    allowHeaders: ["Content-Type", "Authorization"],
+    allowHeaders: ["Content-Type", "Authorization", "x-kaps-session"],
     allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     exposeHeaders: ["Content-Length"],
     maxAge: 600,
   }),
 );
+
+// Every route needs a signed-in member of staff (see SIGNED SESSIONS) unless it
+// is listed here. The client upload pages are protected by the token in their
+// link, and the two WhatsApp routes by the shared secret.
+const PUBLIC_ROUTES: [string, RegExp][] = [
+  ['GET', /^\/health$/],
+  ['POST', /^\/login$/],
+  ['POST', /^\/send-otp$/],
+  ['GET', /^\/push\/vapid-public-key$/],
+  ['GET', /^\/client-upload\/[^/]+$/],
+  ['POST', /^\/client-upload\/[^/]+\/(start|finish|confirm)$/],
+  ['POST', /^\/whatsapp\/(run-reminders|webhook-events)$/],
+];
+
+app.use('*', async (c, next) => {
+  const path = c.req.path.replace(/^\/make-server-0abfa7cf(?=\/)/, '');
+  if (PUBLIC_ROUTES.some(([method, route]) => c.req.method === method && route.test(path))) return next();
+
+  let staff;
+  try {
+    staff = await sessionUser(c);
+  } catch (error) {
+    // Not the same as being signed out: the app must not send people to log in
+    // because the database was slow for a moment.
+    console.log('Could not check the session:', error);
+    return c.json({ success: false, error: 'The server is busy. Please try again in a moment.' }, 503);
+  }
+  if (!staff) {
+    return c.json({ success: false, code: 'SESSION_REQUIRED', error: 'Please sign in again.' }, 401);
+  }
+  if (String(staff.role || '').trim().toLowerCase() === 'client') {
+    return c.json({ success: false, error: 'This is for office staff only' }, 403);
+  }
+
+  // An admin working in a member's account acts as that member. Nobody else may
+  // name anyone but themselves.
+  const named = c.req.query('actedById');
+  if (named && named !== staff.id && !isAdminRole(staff.role)) {
+    return c.json({ success: false, error: 'You can only act as yourself' }, 403);
+  }
+  c.set('staff', staff);
+  c.set('actorId', named || staff.id);
+  return next();
+});
+
+/** Who this request acts as, checked above. Use this, never the address. */
+const actingId = (c: any): string => c.get('actorId') || '';
+
+/** Their own records, or an admin's view of anyone's. */
+const ownOrAdmin = (c: any, userId: unknown) =>
+  c.get('staff')?.id === userId || isAdminRole(c.get('staff')?.role);
+
+/** A user as it may leave the server: never the password, nor where they signed in. */
+const publicUser = (u: any) => u && ({
+  id: u.id, name: u.name, email: u.email, role: u.role, status: u.status,
+  last_login: u.last_login, created_at: u.created_at, updated_at: u.updated_at,
+});
 
 // Health check endpoint
 app.get("/make-server-0abfa7cf/health", (c) => {
@@ -523,6 +585,10 @@ app.post('/make-server-0abfa7cf/login', async (c) => {
       return c.json({ success: false, error: 'Invalid email or password' }, 401);
     }
 
+    if (user.status !== 'Active') {
+      return c.json({ success: false, error: 'This account is not active. Please ask the admin.' }, 403);
+    }
+
     // Rewrite the row in hashed form the first time a legacy plaintext password
     // is used, so the migration completes itself as people log in.
     if (!isHashed(user.password)) {
@@ -574,6 +640,8 @@ app.post('/make-server-0abfa7cf/login', async (c) => {
         email: user.email,
         role: user.role,
         lastLoginLocation: location,
+        // Proves who is signed in; see SIGNED SESSIONS.
+        sessionToken: await issueSession(user.id),
       }
     });
   } catch (error) {
@@ -588,13 +656,11 @@ app.post('/make-server-0abfa7cf/login', async (c) => {
  * Declared before the /:userId route: Hono matches in order, so a literal path
  * registered afterwards would be swallowed by the parameterised one.
  *
- * Access is enforced in the UI, which is where every other permission in this
- * app is decided — the endpoints themselves are reachable by anyone holding the
- * anon key. Worth closing properly one day; noting it rather than implying this
- * is a security boundary.
+ * Admin only. Everyone else can read just their own, below.
  */
 app.get('/make-server-0abfa7cf/login-history', async (c) => {
   try {
+    if (!isAdminRole(c.get('staff').role)) return c.json({ success: false, error: 'Only an admin can see sign-ins' }, 403);
     const { data, error } = await supabase
       .from('login_history')
       .select('*')
@@ -613,6 +679,7 @@ app.get('/make-server-0abfa7cf/login-history', async (c) => {
 app.get('/make-server-0abfa7cf/login-history/:userId', async (c) => {
   try {
     const userId = c.req.param('userId');
+    if (!ownOrAdmin(c, userId)) return c.json({ success: false, error: 'Only an admin can see sign-ins' }, 403);
 
     const { data, error } = await supabase
       .from('login_history')
@@ -1250,7 +1317,7 @@ app.get('/make-server-0abfa7cf/users', async (c) => {
 
     if (error) throw error;
 
-    return c.json({ success: true, data: data || [] });
+    return c.json({ success: true, data: (data || []).map(publicUser) });
   } catch (error) {
     console.log('Error fetching users:', error);
     return c.json({ success: false, error: 'Failed to fetch users' }, 500);
@@ -1269,7 +1336,7 @@ app.get('/make-server-0abfa7cf/users/:userId', async (c) => {
 
     if (error) throw error;
 
-    return c.json({ success: true, data });
+    return c.json({ success: true, data: publicUser(data) });
   } catch (error) {
     console.log('Error fetching user:', error);
     return c.json({ success: false, error: 'Failed to fetch user' }, 500);
@@ -1280,8 +1347,10 @@ app.post('/make-server-0abfa7cf/users', async (c) => {
   try {
     const body = await c.req.json();
 
-    console.log('=== CREATE USER REQUEST ===');
-    console.log('Request body:', JSON.stringify(body, null, 2));
+    const creatorRole = await actorRole(actingId(c));
+    if (!isPrivileged(creatorRole)) {
+      return c.json({ success: false, error: 'Only an admin, partner or director can add staff' }, 403);
+    }
 
     // Validate required fields
     if (!body.name || !body.email || !body.role) {
@@ -1301,7 +1370,7 @@ app.post('/make-server-0abfa7cf/users', async (c) => {
      * they must not be able to do is mint authority — including their own, by
      * creating a second privileged account and signing in as it.
      */
-    if (isPrivileged(body.role) && !isAdminRole(await actorRole(c.req.query('actedById')))) {
+    if (isPrivileged(body.role) && !isAdminRole(creatorRole)) {
       return c.json({
         success: false,
         error: 'Only an admin can create an admin, partner or director',
@@ -1319,8 +1388,6 @@ app.post('/make-server-0abfa7cf/users', async (c) => {
       password: await hashPassword(body.password || 'Pass@2026'),
     };
 
-    console.log('User object to insert:', JSON.stringify(user, null, 2));
-
     // Try to insert
     const { data, error } = await supabase
       .from('users')
@@ -1328,7 +1395,6 @@ app.post('/make-server-0abfa7cf/users', async (c) => {
       .select()
       .single();
 
-    console.log('Insert result - data:', data);
     console.log('Insert result - error:', error);
 
     if (error) {
@@ -1379,7 +1445,7 @@ app.post('/make-server-0abfa7cf/users', async (c) => {
     await broadcastChange('users');
 
 
-    return c.json({ success: true, data });
+    return c.json({ success: true, data: publicUser(data) });
 
   } catch (error: any) {
     console.log('=== CATCH BLOCK ERROR ===');
@@ -1415,8 +1481,7 @@ app.post('/make-server-0abfa7cf/users', async (c) => {
 /**
  * Who a person is, straight from the database.
  *
- * The browser holds the anon key and can claim to be anybody, so a role sent
- * from it is a request, never a fact. Anything that turns on the caller's
+ * A role sent from the browser is a request, never a fact. Anything that turns on the caller's
  * authority has to look them up here first.
  */
 async function actorRole(actorId: unknown): Promise<string | null> {
@@ -1447,7 +1512,7 @@ const isPrivileged = (role: unknown) =>
 app.post('/make-server-0abfa7cf/users/:userId/open-account', async (c) => {
   try {
     const { data: admin, error: adminError } = await supabase.from('users')
-      .select('id, name, role, status, password').eq('id', c.req.query('actedById') || '').maybeSingle();
+      .select('id, name, role, status, password').eq('id', actingId(c)).maybeSingle();
     if (adminError) throw adminError;
     if (!admin || !isAdminRole(admin.role) || admin.status !== 'Active') {
       return c.json({ success: false, error: 'Only an active admin can open another account' }, 403);
@@ -1491,70 +1556,49 @@ app.post('/make-server-0abfa7cf/users/:userId/open-account', async (c) => {
   }
 });
 
+/**
+ * Edit an account. Admin only, and only these fields: the request body used to be
+ * written to the row as it stood, so anyone could send {role:'admin'} for their
+ * own id.
+ */
 app.put('/make-server-0abfa7cf/users/:userId', async (c) => {
   try {
     const userId = c.req.param('userId');
     const body = await c.req.json();
+    if (!isAdminRole(await actorRole(actingId(c)))) {
+      return c.json({ success: false, error: 'Only an admin can change staff accounts' }, 403);
+    }
 
-    console.log('Updating user:', userId, 'with data:', JSON.stringify(body));
-
-    /*
-     * Changing a role is an admin's decision, and until now it was nobody's.
-     *
-     * This handler took the request body and wrote it to the row as it stood —
-     * so anything able to reach the API could send {role:'admin'} for its own id
-     * and become one. The role is the only thing standing between a staff login
-     * and the firm's billing, so it is the one field that has to prove who is
-     * asking before it moves.
-     *
-     * `actedById` is looked up rather than trusted: a role that arrives in the
-     * request is a claim, and claims are free.
-     */
-    if (body.role !== undefined) {
-      const { data: target } = await supabase
-        .from('users').select('role').eq('id', userId).maybeSingle();
-
-      if (String(target?.role || '') !== String(body.role)) {
-        if (!isAdminRole(await actorRole(c.req.query('actedById')))) {
-          return c.json({
-            success: false,
-            error: 'Only an admin can change a role',
-          }, 403);
-        }
+    const row: any = {};
+    for (const field of ['name', 'email', 'role', 'status']) {
+      if (body[field] !== undefined) row[field] = body[field];
+    }
+    // For someone who forgot theirs. It also signs them out everywhere.
+    if (body.password !== undefined) {
+      if (typeof body.password !== 'string' || body.password.length < 8) {
+        return c.json({ success: false, error: 'The password must be at least 8 characters' }, 400);
       }
+      row.password = await hashPassword(body.password);
     }
+    if (!Object.keys(row).length) return c.json({ success: false, error: 'Nothing to change' }, 400);
 
+    const { data, error } = await supabase.from('users').update(row).eq('id', userId).select().single();
+    if (error) throw error;
 
-    const { data, error } = await supabase
-      .from('users')
-      .update(body)
-      .eq('id', userId)
-      .select()
-      .single();
-
-    if (error) {
-      console.log('Supabase error updating user:', error);
-      throw error;
-    }
-
-    console.log('User updated successfully:', data);
     await broadcastChange('users');
-
-    return c.json({ success: true, data });
+    return c.json({
+      success: true,
+      data: publicUser(data),
+      // An admin changing their own password stays signed in here.
+      ...(row.password && userId === c.get('staff').id ? { sessionToken: await issueSession(userId) } : {}),
+    });
   } catch (error) {
     console.log('Error updating user:', error);
-    console.log('Error details:', {
-      message: error?.message,
-      code: error?.code,
-      details: error?.details,
-      hint: error?.hint,
-    });
-    return c.json({ 
-      success: false, 
-      error: 'Failed to update user',
+    return c.json({
+      success: false,
+      error: error?.code === '23505' ? 'Another account already uses this email' : 'Failed to update user',
       details: error?.message || 'Unknown error',
       code: error?.code,
-      hint: error?.hint,
     }, 500);
   }
 });
@@ -1562,6 +1606,9 @@ app.put('/make-server-0abfa7cf/users/:userId', async (c) => {
 app.delete('/make-server-0abfa7cf/users/:userId', async (c) => {
   try {
     const userId = c.req.param('userId');
+    if (!isAdminRole(await actorRole(actingId(c)))) {
+      return c.json({ success: false, error: 'Only an admin can delete staff accounts' }, 403);
+    }
 
     const { error } = await supabase
       .from('users')
@@ -2549,7 +2596,7 @@ async function queueClientApproval(actionKey: string, row: Record<string, any>, 
 // client edits does not unexpectedly move new-client approvals as well.
 app.get('/make-server-0abfa7cf/approval-settings', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!actor || !isAdminRole(actor.role)) return c.json({ success: false, error: 'Only an active admin can manage approval routing' }, 403);
     const { data, error } = await supabase.from('approval_routing_rules').select('*').order('label');
     if (error) throw error;
@@ -2561,7 +2608,7 @@ app.get('/make-server-0abfa7cf/approval-settings', async (c) => {
 
 app.put('/make-server-0abfa7cf/approval-settings/:actionKey', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!actor || !isAdminRole(actor.role)) return c.json({ success: false, error: 'Only an active admin can manage approval routing' }, 403);
     const actionKey = decodeURIComponent(c.req.param('actionKey'));
     if (!CLIENT_APPROVAL_ACTIONS.includes(actionKey)) return c.json({ success: false, error: 'Unknown approval action' }, 400);
@@ -2594,7 +2641,7 @@ app.put('/make-server-0abfa7cf/approval-settings/:actionKey', async (c) => {
 
 app.get('/make-server-0abfa7cf/client-approvals', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!actor || !isPrivileged(actor.role)) return c.json({ success: false, error: 'Approval access is required' }, 403);
     let query = supabase.from('approval_requests').select('*').eq('entity_type', 'client')
       .eq('status', c.req.query('status') || 'Pending').order('requested_at', { ascending: true });
@@ -2609,7 +2656,7 @@ app.get('/make-server-0abfa7cf/client-approvals', async (c) => {
 
 app.post('/make-server-0abfa7cf/client-approvals/:requestId/decision', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!actor || !isPrivileged(actor.role)) return c.json({ success: false, error: 'Approval access is required' }, 403);
     const body = await c.req.json();
     if (!['Approved', 'Rejected'].includes(body.decision)) return c.json({ success: false, error: 'Decision must be Approved or Rejected' }, 400);
@@ -2666,7 +2713,7 @@ app.post('/make-server-0abfa7cf/client-approvals/:requestId/decision', async (c)
 app.post('/make-server-0abfa7cf/clients', async (c) => {
   try {
     const body = await c.req.json();
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!actor) return c.json({ success: false, error: 'Sign in again before adding a client' }, 401);
     if (!body.name) {
       return c.json({ success: false, error: 'Client name is required' }, 400);
@@ -2714,7 +2761,7 @@ app.post('/make-server-0abfa7cf/clients', async (c) => {
 
 app.delete('/make-server-0abfa7cf/clients/:clientId', async (c) => {
   try {
-    const actorId = c.req.query('actedById');
+    const actorId = actingId(c);
     if (!actorId) return c.json({ success: false, error: 'Only an admin can delete clients' }, 403);
     const { data: actor, error: actorError } = await supabase.from('users')
       .select('role, status, password').eq('id', actorId).maybeSingle();
@@ -2750,7 +2797,7 @@ app.put('/make-server-0abfa7cf/clients/:clientId', async (c) => {
   try {
     const clientId = c.req.param('clientId');
     const body = await c.req.json();
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!actor) return c.json({ success: false, error: 'Sign in again before updating a client' }, 401);
     const row = toClientRow(body);
 
@@ -3691,11 +3738,16 @@ app.get('/make-server-0abfa7cf/gst/registrations/:id', async (c) => {
  *
  * Separate from every other read so that fetching a password is always a
  * deliberate act against a named registration, never a side effect of opening a
- * list. There is no per-role restriction on it yet — see the credentials section
- * of docs/gst-compliance.md.
+ * list. Open to the same people as the GST section: canAccessGstCompliance in
+ * src/app/utils/roles.ts.
  */
+const GST_DESK = 'gst1@kapsca.in';
 app.get('/make-server-0abfa7cf/gst/registrations/:id/credentials', async (c) => {
   try {
+    const staff = c.get('staff');
+    if (!isPrivileged(staff.role) && String(staff.email || '').trim().toLowerCase() !== GST_DESK) {
+      return c.json({ success: false, error: 'You do not have access to GST portal logins' }, 403);
+    }
     const { data, error } = await supabase
       .from('client_gst_registrations')
       .select('id, gstin, portal_user_id, portal_password')
@@ -4268,8 +4320,9 @@ app.post('/make-server-0abfa7cf/change-password', async (c) => {
   try {
     const body = await c.req.json();
     const { email, currentPassword, newPassword } = body;
-
-    console.log('Change password request for:', email);
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return c.json({ success: false, error: 'The new password must be at least 8 characters' }, 400);
+    }
 
     // Find user
     const { data: users, error: userError } = await supabase
@@ -4289,6 +4342,7 @@ app.post('/make-server-0abfa7cf/change-password', async (c) => {
     }
 
     const user = users[0];
+    if (!ownOrAdmin(c, user.id)) return c.json({ success: false, error: 'You can only change your own password' }, 403);
 
     // Check if password column exists
     if (!user.hasOwnProperty('password') || user.password === null || user.password === undefined) {
@@ -4317,164 +4371,24 @@ app.post('/make-server-0abfa7cf/change-password', async (c) => {
     }
 
     console.log('Password changed successfully for:', email);
-    return c.json({ success: true, message: 'Password changed successfully' });
+    return c.json({
+      success: true,
+      message: 'Password changed successfully',
+      // The old token ended with the old password; this keeps them signed in here.
+      ...(user.id === c.get('staff').id ? { sessionToken: await issueSession(user.id) } : {}),
+    });
   } catch (error) {
     console.log('Error changing password:', error);
     return c.json({ success: false, error: 'Failed to change password: ' + String(error) }, 500);
   }
 });
 
-// Send OTP for password reset
-app.post('/make-server-0abfa7cf/send-otp', async (c) => {
-  try {
-    const body = await c.req.json();
-    const { method, contact } = body;
-
-    // Find user by email or mobile
-    let user;
-    if (method === 'email') {
-      const { data: users } = await supabase
-        .from('users')
-        .select('*')
-        .eq('email', contact)
-        .limit(1);
-      user = users && users.length > 0 ? users[0] : null;
-    } else {
-      // For mobile, you would need to add a mobile column to users table
-      return c.json({ success: false, error: 'Mobile OTP not configured. Please use email OTP.' }, 400);
-    }
-
-    if (!user) {
-      return c.json({ success: false, error: 'User not found with this contact information' }, 404);
-    }
-
-    // Generate 6-digit OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const otpId = `otp:${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-    // Store OTP in database
-    await supabase.from('password_reset_otps').insert([{
-      id: otpId,
-      user_id: user.id,
-      user_email: method === 'email' ? contact : user.email,
-      user_mobile: method === 'mobile' ? contact : null,
-      otp,
-      method,
-      expires_at: expiresAt.toISOString(),
-    }]);
-
-    // TODO: Send OTP via email/SMS service
-    // For now, OTP is stored in database - in production, integrate with SendGrid/Twilio
-    console.log(`OTP for ${contact}: ${otp} (expires at ${expiresAt.toISOString()})`);
-
-    return c.json({
-      success: true,
-      message: `OTP sent to your ${method}`,
-      // In development, return OTP for testing (REMOVE IN PRODUCTION!)
-      devOtp: otp,
-    });
-  } catch (error) {
-    console.log('Error sending OTP:', error);
-    return c.json({ success: false, error: 'Failed to send OTP' }, 500);
-  }
-});
-
-// Verify OTP
-app.post('/make-server-0abfa7cf/verify-otp', async (c) => {
-  try {
-    const body = await c.req.json();
-    const { method, contact, otp } = body;
-
-    // Find matching OTP
-    const { data: otps, error: otpError } = await supabase
-      .from('password_reset_otps')
-      .select('*')
-      .eq(method === 'email' ? 'user_email' : 'user_mobile', contact)
-      .eq('otp', otp)
-      .eq('method', method)
-      .eq('verified', false)
-      .eq('used', false)
-      .order('created_at', { ascending: false })
-      .limit(1);
-
-    if (otpError) throw otpError;
-
-    if (!otps || otps.length === 0) {
-      return c.json({ success: false, error: 'Invalid or expired OTP' }, 400);
-    }
-
-    const otpRecord = otps[0];
-
-    // Check if expired
-    if (new Date(otpRecord.expires_at) < new Date()) {
-      return c.json({ success: false, error: 'OTP has expired' }, 400);
-    }
-
-    // Mark as verified
-    await supabase
-      .from('password_reset_otps')
-      .update({ verified: true })
-      .eq('id', otpRecord.id);
-
-    return c.json({ success: true, message: 'OTP verified successfully' });
-  } catch (error) {
-    console.log('Error verifying OTP:', error);
-    return c.json({ success: false, error: 'Failed to verify OTP' }, 500);
-  }
-});
-
-// Reset Password
-app.post('/make-server-0abfa7cf/reset-password', async (c) => {
-  try {
-    const body = await c.req.json();
-    const { method, contact, otp, newPassword } = body;
-
-    // Find and verify OTP
-    const { data: otps, error: otpError } = await supabase
-      .from('password_reset_otps')
-      .select('*')
-      .eq(method === 'email' ? 'user_email' : 'user_mobile', contact)
-      .eq('otp', otp)
-      .eq('method', method)
-      .eq('verified', true)
-      .eq('used', false)
-      .order('created_at', { ascending: false })
-      .limit(1);
-
-    if (otpError) throw otpError;
-
-    if (!otps || otps.length === 0) {
-      return c.json({ success: false, error: 'Invalid or already used OTP' }, 400);
-    }
-
-    const otpRecord = otps[0];
-
-    // Check if expired
-    if (new Date(otpRecord.expires_at) < new Date()) {
-      return c.json({ success: false, error: 'OTP has expired' }, 400);
-    }
-
-    // Update user password
-    const { error: updateError } = await supabase
-      .from('users')
-      .update({ password: await hashPassword(newPassword) })
-      .eq('id', otpRecord.user_id);
-
-    if (updateError) throw updateError;
-
-    // Mark OTP as used
-    await supabase
-      .from('password_reset_otps')
-      .update({ used: true })
-      .eq('id', otpRecord.id);
-
-    return c.json({ success: true, message: 'Password reset successfully' });
-  } catch (error) {
-    console.log('Error resetting password:', error);
-    return c.json({ success: false, error: 'Failed to reset password' }, 500);
-  }
-});
+// Reset by emailed code is closed. No email was ever sent, and the code came back
+// in the response, so anyone who knew an email address could take the account.
+// An admin sets a new password instead (PUT /users/:userId). Kept so that an old
+// open tab says what to do.
+app.post('/make-server-0abfa7cf/send-otp', (c) =>
+  c.json({ success: false, error: 'Please ask the admin to set a new password for you.' }, 410));
 
 // ============================================
 // TASK ASSIGNMENTS
@@ -4607,6 +4521,7 @@ app.post('/make-server-0abfa7cf/push/subscribe', async (c) => {
     if (!userId || !endpoint) {
       return c.json({ success: false, error: 'userId and subscription are required' }, 400);
     }
+    if (userId !== c.get('staff').id) return c.json({ success: false, error: 'You can only subscribe yourself' }, 403);
     const { error } = await supabase.from('push_subscriptions').upsert({
       id: `push:${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       user_id: userId,
@@ -4629,8 +4544,8 @@ app.post('/make-server-0abfa7cf/push/register-native', async (c) => {
     if (!token || typeof token !== 'string' || !['android', 'ios'].includes(platform)) {
       return c.json({ success: false, error: 'token and platform (android or ios) are required' }, 400);
     }
-    const actor = await activeActor(userId);
-    if (!actor) return c.json({ success: false, error: 'Unknown or inactive user' }, 403);
+    const actor = c.get('staff');
+    if (userId !== actor.id) return c.json({ success: false, error: 'You can only subscribe yourself' }, 403);
 
     const { error } = await supabase.from('push_subscriptions').upsert({
       id: `push:${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
@@ -4649,6 +4564,7 @@ app.post('/make-server-0abfa7cf/push/register-native', async (c) => {
 app.get('/make-server-0abfa7cf/notifications/:userId', async (c) => {
   try {
     const userId = c.req.param('userId');
+    if (!ownOrAdmin(c, userId)) return c.json({ success: false, error: 'These are not your notifications' }, 403);
 
     const { data, error} = await supabase
       .from('notifications')
@@ -4670,6 +4586,8 @@ app.get('/make-server-0abfa7cf/notifications/:userId', async (c) => {
 app.put('/make-server-0abfa7cf/notifications/:notificationId/read', async (c) => {
   try {
     const notificationId = c.req.param('notificationId');
+    const { data: note } = await supabase.from('notifications').select('user_id').eq('id', notificationId).maybeSingle();
+    if (note && !ownOrAdmin(c, note.user_id)) return c.json({ success: false, error: 'This is not your notification' }, 403);
 
     const { data, error } = await supabase
       .from('notifications')
@@ -4691,6 +4609,7 @@ app.put('/make-server-0abfa7cf/notifications/:notificationId/read', async (c) =>
 app.put('/make-server-0abfa7cf/notifications/:userId/read-all', async (c) => {
   try {
     const userId = c.req.param('userId');
+    if (!ownOrAdmin(c, userId)) return c.json({ success: false, error: 'These are not your notifications' }, 403);
 
     const { data, error } = await supabase
       .from('notifications')
@@ -4712,6 +4631,8 @@ app.put('/make-server-0abfa7cf/notifications/:userId/read-all', async (c) => {
 app.delete('/make-server-0abfa7cf/notifications/:notificationId', async (c) => {
   try {
     const notificationId = c.req.param('notificationId');
+    const { data: note } = await supabase.from('notifications').select('user_id').eq('id', notificationId).maybeSingle();
+    if (note && !ownOrAdmin(c, note.user_id)) return c.json({ success: false, error: 'This is not your notification' }, 403);
 
     const { error } = await supabase
       .from('notifications')
@@ -5084,7 +5005,7 @@ function canUseDocsManager(actor: any) {
 
 app.get('/make-server-0abfa7cf/document-movements', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5115,7 +5036,7 @@ app.get('/make-server-0abfa7cf/document-movements', async (c) => {
 
 app.get('/make-server-0abfa7cf/document-movements/client/:clientId', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5135,7 +5056,7 @@ app.get('/make-server-0abfa7cf/document-movements/client/:clientId', async (c) =
 
 app.post('/make-server-0abfa7cf/document-movements', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5214,7 +5135,7 @@ app.post('/make-server-0abfa7cf/document-movements', async (c) => {
 // on its own (source_in_id is ON DELETE SET NULL).
 app.delete('/make-server-0abfa7cf/document-movements/:id', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5271,7 +5192,7 @@ function dscFields(body: any) {
 
 app.get('/make-server-0abfa7cf/dsc-register', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5307,7 +5228,7 @@ app.get('/make-server-0abfa7cf/dsc-register', async (c) => {
 
 app.get('/make-server-0abfa7cf/dsc-register/:id/password', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!actor || String(actor.role || '').toLowerCase() !== 'admin') {
       return c.json({ success: false, error: 'Only admins can view DSC passwords' }, 403);
     }
@@ -5327,7 +5248,7 @@ app.get('/make-server-0abfa7cf/dsc-register/:id/password', async (c) => {
 
 app.post('/make-server-0abfa7cf/dsc-register', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5353,7 +5274,7 @@ app.post('/make-server-0abfa7cf/dsc-register', async (c) => {
 
 app.put('/make-server-0abfa7cf/dsc-register/:id', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5388,7 +5309,7 @@ app.put('/make-server-0abfa7cf/dsc-register/:id', async (c) => {
 
 app.get('/make-server-0abfa7cf/dsc-register/:id/movements', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5408,7 +5329,7 @@ app.get('/make-server-0abfa7cf/dsc-register/:id/movements', async (c) => {
 
 app.post('/make-server-0abfa7cf/dsc-register/:id/movements', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5449,7 +5370,7 @@ app.post('/make-server-0abfa7cf/dsc-register/:id/movements', async (c) => {
 // to the entry before it.
 app.delete('/make-server-0abfa7cf/dsc-register/:id/movements/:movementId', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
     }
@@ -5477,7 +5398,7 @@ app.delete('/make-server-0abfa7cf/dsc-register/:id/movements/:movementId', async
 
 app.delete('/make-server-0abfa7cf/dsc-register/:id', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     // Anyone who runs Docs Manager can remove a DSC entered by mistake.
     if (!canUseDocsManager(actor)) {
       return c.json({ success: false, error: 'You do not have access to the Document Register' }, 403);
@@ -5790,7 +5711,7 @@ const CLEARABLE_INQUIRY_STATUSES = ['Approved', 'Converted to Client', 'Rejected
 
 app.post('/make-server-0abfa7cf/inquiries/clear', async (c) => {
   try {
-    const actor = await activeActor(c.req.query('actedById'));
+    const actor = await activeActor(actingId(c));
     if (!actor || !isPrivileged(actor.role)) {
       return c.json({ success: false, error: 'Only partners, directors and admin can clear inquiries' }, 403);
     }
@@ -6002,8 +5923,8 @@ app.get('/make-server-0abfa7cf/billing-records', async (c) => {
      * the bills themselves are unchanged, since the billing screens are already
      * open to the people who use them.
      */
-    const viewerRole = await actorRole(c.req.query('actedById'));
-    const viewerId = c.req.query('actedById') || '';
+    const viewerRole = await actorRole(actingId(c));
+    const viewerId = actingId(c);
     const seesEverything = isAdminRole(viewerRole);
 
     const visible = parsedRecords.map((r: any) => {
@@ -6535,7 +6456,7 @@ const CLIENT_UPLOADS_ROLES = ['admin', 'partner', 'director'];
 
 /** A signed-in member of staff allowed into Client Uploads, read from the database. */
 async function uploadStaff(c: any) {
-  const actor = await activeActor(c.req.query('actedById'));
+  const actor = await activeActor(actingId(c));
   if (!actor || !CLIENT_UPLOADS_ROLES.includes(String(actor.role || '').trim().toLowerCase())) return null;
   return actor;
 }
@@ -7027,20 +6948,31 @@ app.get('/make-server-0abfa7cf/client-upload-links', async (c) => {
     if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
     const scope = await uploadClientScope(actor);
 
-    const [clients, links] = await Promise.all([
+    const columns = `firm_name, ${WA_CLIENT_COLUMNS}`;
+    const since = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
+    const [clients, links, messages] = await Promise.all([
       scope === null
-        ? selectAll<any>(() => supabase.from('clients').select('id, name, firm_name, status').order('name').order('id'))
-        : selectIn<any>('clients', 'id, name, firm_name, status', 'id', [...scope]),
+        ? selectAll<any>(() => supabase.from('clients').select(columns).order('name').order('id'))
+        : selectIn<any>('clients', columns, 'id', [...scope]),
       selectAll<any>(() => supabase.from('client_upload_links').select('*').order('client_id')),
+      // The latest WhatsApp message to each client, for the row's status line.
+      selectAll<any>(() => supabase.from('whatsapp_messages')
+        .select('client_id, direction, template, status, error, created_at')
+        .not('client_id', 'is', null).gte('created_at', since)
+        .order('created_at', { ascending: false }).order('id', { ascending: false })),
     ]);
     const linkBy = new Map(links.map(l => [l.client_id, l]));
+    const lastMessageBy = new Map<string, any>();
+    for (const m of messages) if (!lastMessageBy.has(m.client_id)) lastMessageBy.set(m.client_id, m);
 
     return c.json({
       success: true,
       data: {
         canManage: isPrivileged(actor.role),
+        whatsappReady: waConfigured(),
         clients: clients.map(cl => {
           const link = linkBy.get(cl.id);
+          const last = lastMessageBy.get(cl.id);
           return {
             id: cl.id,
             name: cl.name,
@@ -7053,6 +6985,20 @@ app.get('/make-server-0abfa7cf/client-upload-links', async (c) => {
               createdByName: link.created_by_name || '',
               lastUsedAt: link.last_used_at || null,
             } : null,
+            whatsapp: {
+              number: clientWaNumber(cl) || '',
+              optIn: Boolean(cl.whatsapp_opt_in),
+              optInAt: cl.whatsapp_opt_in_at || null,
+              optInByName: cl.whatsapp_opt_in_by_name || '',
+              optedOutAt: cl.whatsapp_opted_out_at || null,
+              last: last ? {
+                direction: last.direction,
+                template: last.template ? (WA_TEMPLATES[last.template as WaTemplateKey]?.label || last.template) : null,
+                status: last.status,
+                error: last.error || null,
+                at: last.created_at,
+              } : null,
+            },
           };
         }),
       },
@@ -7123,6 +7069,1073 @@ app.put('/make-server-0abfa7cf/client-upload-links/:clientId', async (c) => {
   } catch (error) {
     console.log('Error updating client upload link:', error);
     return c.json({ success: false, error: 'Failed to update the upload link' }, 500);
+  }
+});
+
+// ============================================
+// SIGNED SESSIONS
+// ============================================
+// Login returns a token signed here, which every request must carry; the check is
+// at the top of this file. It ends after a week, when the password changes, or
+// when the account is no longer Active. `actedById` in the address is only a
+// claim: it counts when it names the signed-in person, or when they are an admin
+// working in that member's account.
+
+const SESSION_DAYS = 7;
+
+async function sessionSignature(userId: string, expires: number, password: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw',
+    new TextEncoder().encode(`kaps-session:${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''}`),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(JSON.stringify([userId, expires, password])));
+  return b64url(new Uint8Array(mac));
+}
+
+async function issueSession(userId: string): Promise<string | null> {
+  const { data: user } = await supabase.from('users').select('password').eq('id', userId).maybeSingle();
+  if (!user || !Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) return null;
+  // Ends at 3 am in India, so nobody is signed out in the middle of their work.
+  const DAY = 24 * 3600 * 1000, threeAm = 21.5 * 3600 * 1000; // 21:30 UTC
+  const expires = Math.ceil((Date.now() + SESSION_DAYS * DAY - threeAm) / DAY) * DAY + threeAm;
+  return `${b64url(userId)}.${expires}.${await sessionSignature(userId, expires, user.password ?? '')}`;
+}
+
+/** The signed-in member of staff, proved by their token, or null. Throws if the database cannot be read. */
+async function sessionUser(c: any) {
+  const m = /^([A-Za-z0-9_-]+)\.(\d+)\.([A-Za-z0-9_-]+)$/.exec(c.req.header('x-kaps-session') || '');
+  if (!m || Number(m[2]) < Date.now()) return null;
+  let userId: string;
+  try {
+    userId = new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0)));
+  } catch { return null; }
+  const { data: user, error } = await supabase.from('users').select('id, name, email, role, status, password').eq('id', userId).maybeSingle();
+  if (error) throw error;
+  if (!user || user.status !== 'Active') return null;
+  const expected = await sessionSignature(user.id, Number(m[2]), user.password ?? '');
+  if (expected.length !== m[3].length) return null;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ m[3].charCodeAt(i);
+  return diff === 0 ? { id: user.id as string, name: user.name as string, email: user.email as string, role: user.role as string } : null;
+}
+
+// ============================================
+// DOCUMENT VAULT
+// ============================================
+// Finished documents the office keeps for each client, which the client can ask
+// for on WhatsApp. Rules: vault.ts. Guide: docs/document-vault.md.
+// Open to the same roles as Client Uploads, all of whom see every client.
+
+const VAULT_BUCKET = 'client-documents';
+const DOCUMENT_COLUMNS = 'id, client_id, doc_type, period, title, file_name, size_bytes, share_on_whatsapp, uploaded_by_name, uploaded_at';
+
+/** The signed-in member of staff, or the response refusing them. */
+async function vaultStaff(c: any): Promise<{ actor: any; refused: Response | null }> {
+  const actor = c.get('staff');
+  const allowed = CLIENT_UPLOADS_ROLES.includes(String(actor?.role || '').trim().toLowerCase());
+  return { actor, refused: allowed ? null : c.json({ success: false, error: 'You do not have access to the Document Vault' }, 403) };
+}
+
+const documentRow = (d: any) => ({
+  id: String(d.id), docType: d.doc_type, period: d.period, title: d.title,
+  label: documentLabel(d.doc_type, d.period, d.title), fileName: d.file_name, sizeBytes: d.size_bytes,
+  share: Boolean(d.share_on_whatsapp), uploadedByName: d.uploaded_by_name || '', uploadedAt: d.uploaded_at,
+});
+
+/** WhatsApp sends files only to a number staff confirmed, for a client whose PAN we hold. */
+const canReceiveFiles = (cl: any, number: string) =>
+  Boolean(number) && waNumber(cl.whatsapp_number) === number && Boolean(cl.pan);
+
+/** Check what is being uploaded. Returns the cleaned details, or the problem. */
+async function vaultUploadDetails(body: any): Promise<{ problem: string | null; docType: string; period: string | null; title: string; fileName: string; sizeBytes: number; client: any }> {
+  const docType = String(body.docType || '');
+  const period = cleanPeriod(docType, body.period);
+  const title = String(body.title || '').trim().slice(0, 100);
+  const fileName = String(body.fileName || '').trim().slice(0, 255);
+  const sizeBytes = Number(body.sizeBytes || 0);
+  const ext = fileExtension(fileName);
+  const { data: client } = await supabase.from('clients').select(WA_CLIENT_COLUMNS).eq('id', String(body.clientId || '')).maybeSingle();
+  const problem = !client ? 'Client not found'
+    : period === undefined ? 'Choose the kind of document and its year or month.'
+      : docType === 'other' && !title ? 'Give the document a name.'
+        : !VAULT_EXTENSIONS.includes(ext) ? 'Use a PDF, Word, Excel, JPG or PNG file.'
+          : !(sizeBytes > 0) || sizeBytes > VAULT_MAX_BYTES ? 'Files must be under 25 MB.'
+            : IMAGE_EXTENSIONS.includes(ext) && sizeBytes > IMAGE_MAX_BYTES ? 'Pictures must be under 5 MB to go on WhatsApp. Save it as a PDF instead.'
+              : null;
+  return { problem, docType, period: period ?? null, title: docType === 'other' ? title : '', fileName, sizeBytes, client };
+}
+
+// Clients, and what they are waiting for.
+app.get('/make-server-0abfa7cf/client-documents', async (c) => {
+  try {
+    const { refused } = await vaultStaff(c);
+    if (refused) return refused;
+    const [clients, requests] = await Promise.all([
+      selectAll<any>(() => supabase.from('clients').select(WA_CLIENT_COLUMNS).order('name').order('id')),
+      selectAll<any>(() => supabase.from('client_document_requests').select('*').in('status', ['open', 'ready']).order('created_at').order('id')),
+    ]);
+    const nameBy = new Map(clients.map(cl => [cl.id, cl.name]));
+    return c.json({
+      success: true,
+      data: {
+        clients: clients.map(cl => ({
+          id: cl.id, name: cl.name, hasPan: Boolean(cl.pan), numberConfirmed: Boolean(waNumber(cl.whatsapp_number)),
+        })),
+        requests: requests.map(r => ({
+          id: String(r.id), clientId: r.client_id, clientName: nameBy.get(r.client_id) || '', number: r.wa_number,
+          docType: r.doc_type, period: r.period, label: r.label, status: r.status, verified: Boolean(r.verified),
+          note: r.note || '', createdAt: r.created_at,
+        })),
+      },
+    });
+  } catch (error) {
+    console.log('Error loading the vault:', error);
+    return c.json({ success: false, error: 'Failed to load the Document Vault' }, 500);
+  }
+});
+
+app.get('/make-server-0abfa7cf/client-documents/client/:clientId', async (c) => {
+  try {
+    const { refused } = await vaultStaff(c);
+    if (refused) return refused;
+    const rows = await selectAll<any>(() => supabase.from('client_documents').select(DOCUMENT_COLUMNS)
+      .eq('client_id', c.req.param('clientId')).order('uploaded_at', { ascending: false }).order('id', { ascending: false }));
+    return c.json({ success: true, data: rows.map(documentRow) });
+  } catch (error) {
+    console.log('Error loading client documents:', error);
+    return c.json({ success: false, error: 'Failed to load the documents' }, 500);
+  }
+});
+
+// Step 1 of an upload: check it, then hand back a one-time signed upload URL.
+app.post('/make-server-0abfa7cf/client-documents/start', async (c) => {
+  try {
+    const { refused } = await vaultStaff(c);
+    if (refused) return refused;
+    const details = await vaultUploadDetails(await c.req.json());
+    if (details.problem) return c.json({ success: false, error: details.problem }, 400);
+    const path = `${storageSafe(details.client.id)}/${details.docType}/${Date.now()}-${newUploadToken().slice(0, 8)}-${storageSafe(details.fileName)}`;
+    const { data, error } = await supabase.storage.from(VAULT_BUCKET).createSignedUploadUrl(path);
+    if (error || !data) throw error || new Error('No signed upload URL');
+    return c.json({ success: true, data: { path: data.path || path, token: data.token } });
+  } catch (error) {
+    console.log('Error starting a vault upload:', error);
+    return c.json({ success: false, error: 'Could not start the upload. Please try again.' }, 500);
+  }
+});
+
+// Step 2: the file has arrived. Record it, and send it to a client waiting for it.
+app.post('/make-server-0abfa7cf/client-documents/finish', async (c) => {
+  try {
+    const { actor, refused } = await vaultStaff(c);
+    if (refused) return refused;
+    const body = await c.req.json();
+    const details = await vaultUploadDetails(body);
+    if (details.problem) return c.json({ success: false, error: details.problem }, 400);
+    const path = String(body.path || '');
+    if (!path.startsWith(`${storageSafe(details.client.id)}/${details.docType}/`) || path.includes('..')) {
+      return c.json({ success: false, error: 'Invalid upload.' }, 400);
+    }
+    const { error: missing } = await supabase.storage.from(VAULT_BUCKET).createSignedUrl(path, 60);
+    if (missing) return c.json({ success: false, error: 'The file did not finish uploading. Please try again.' }, 400);
+
+    const { data: doc, error } = await supabase.from('client_documents').insert({
+      client_id: details.client.id, doc_type: details.docType, period: details.period, title: details.title,
+      file_name: details.fileName, storage_path: path, size_bytes: Math.round(details.sizeBytes),
+      share_on_whatsapp: body.share !== false, uploaded_by_id: actor.id, uploaded_by_name: actor.name,
+    }).select('*').single();
+    if (error?.code === '23505') return c.json({ success: true, data: { outcome: 'saved' } }); // A retried finish.
+    if (error) throw error;
+
+    // The document is saved by now; trouble reaching the client must not say otherwise.
+    let outcome = 'saved';
+    try {
+      outcome = await answerWaitingRequests(details.client, doc, body.requestId ? String(body.requestId) : null);
+    } catch (e) {
+      console.log('Could not answer document requests:', e);
+      outcome = 'manual';
+    }
+    await broadcastChange('client-documents');
+    return c.json({ success: true, data: { outcome } }, 201);
+  } catch (error) {
+    console.log('Error finishing a vault upload:', error);
+    return c.json({ success: false, error: 'Could not save the document. Please try again.' }, 500);
+  }
+});
+
+// A short-lived link to open one document.
+app.get('/make-server-0abfa7cf/client-documents/:id/file', async (c) => {
+  try {
+    const { refused } = await vaultStaff(c);
+    if (refused) return refused;
+    const { data: doc } = await supabase.from('client_documents').select('storage_path').eq('id', Number(c.req.param('id')) || 0).maybeSingle();
+    if (!doc) return c.json({ success: false, error: 'Document not found' }, 404);
+    const { data, error } = await supabase.storage.from(VAULT_BUCKET).createSignedUrl(doc.storage_path, 300);
+    if (error || !data) throw error || new Error('No signed URL');
+    return c.json({ success: true, data: { url: data.signedUrl } });
+  } catch (error) {
+    console.log('Error opening a vault document:', error);
+    return c.json({ success: false, error: 'Could not open the document' }, 500);
+  }
+});
+
+// Let WhatsApp send a document, or keep it for the office only.
+app.put('/make-server-0abfa7cf/client-documents/:id', async (c) => {
+  try {
+    const { refused } = await vaultStaff(c);
+    if (refused) return refused;
+    const { share } = await c.req.json();
+    if (typeof share !== 'boolean') return c.json({ success: false, error: 'Nothing to change' }, 400);
+    const { data, error } = await supabase.from('client_documents').update({ share_on_whatsapp: share })
+      .eq('id', Number(c.req.param('id')) || 0).select('id');
+    if (error) throw error;
+    if (!data?.length) return c.json({ success: false, error: 'Document not found' }, 404);
+    await broadcastChange('client-documents');
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error updating a vault document:', error);
+    return c.json({ success: false, error: 'Could not update the document' }, 500);
+  }
+});
+
+app.delete('/make-server-0abfa7cf/client-documents/:id', async (c) => {
+  try {
+    const { refused } = await vaultStaff(c);
+    if (refused) return refused;
+    const id = Number(c.req.param('id')) || 0;
+    const { data: doc } = await supabase.from('client_documents').select('storage_path').eq('id', id).maybeSingle();
+    if (!doc) return c.json({ success: false, error: 'Document not found' }, 404);
+    // A client still waiting for it goes back on the list.
+    const { error: requestError } = await supabase.from('client_document_requests')
+      .update({ status: 'open', document_id: null, updated_at: new Date().toISOString() }).eq('document_id', id).eq('status', 'ready');
+    if (requestError) throw requestError;
+    // The file first: a record without a file is visible, a file without a record is not.
+    const { error: fileError } = await supabase.storage.from(VAULT_BUCKET).remove([doc.storage_path]);
+    if (fileError) throw fileError;
+    const { error } = await supabase.from('client_documents').delete().eq('id', id);
+    if (error) throw error;
+    await broadcastChange('client-documents');
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error deleting a vault document:', error);
+    return c.json({ success: false, error: 'Could not delete the document' }, 500);
+  }
+});
+
+// Staff dealt with a request another way.
+app.put('/make-server-0abfa7cf/client-document-requests/:id/close', async (c) => {
+  try {
+    const { actor, refused } = await vaultStaff(c);
+    if (refused) return refused;
+    const { error } = await supabase.from('client_document_requests')
+      .update({ status: 'closed', closed_by_name: actor.name, updated_at: new Date().toISOString() })
+      .eq('id', Number(c.req.param('id')) || 0).in('status', ['open', 'ready']);
+    if (error) throw error;
+    await broadcastChange('client-documents');
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error closing a document request:', error);
+    return c.json({ success: false, error: 'Could not update the request' }, 500);
+  }
+});
+
+// ============================================
+// WHATSAPP
+// ============================================
+// Messages to clients through Meta's WhatsApp Business Cloud API. Setup, the
+// template texts to submit to Meta, and the secrets: docs/whatsapp.md.
+// Table: supabase/migrations/20261218000000_add_whatsapp_messages.sql.
+//
+// A business may only start a conversation with a template Meta has approved,
+// so every message we start is a template. None goes to a client until staff
+// record their consent (clients.whatsapp_opt_in); a client who replies STOP is
+// switched off.
+//
+// When a client writes first, we may answer freely for 24 hours. That is how
+// the "Hi" menu works: waMenu.ts decides the answer, waSendReply sends it.
+//
+// Meta's delivery reports and client replies arrive at the whatsapp-webhook
+// function (no login, checks Meta's signature), which passes them on to
+// /whatsapp/webhook-events here. The daily reminder job (pg_cron) calls
+// /whatsapp/run-reminders. Both carry WHATSAPP_SHARED_SECRET.
+
+const WA_TOKEN = Deno.env.get('WHATSAPP_TOKEN') ?? '';
+const WA_PHONE_NUMBER_ID = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') ?? '';
+const WA_API_VERSION = Deno.env.get('WHATSAPP_API_VERSION') || 'v23.0';
+const WA_LANGUAGE = Deno.env.get('WHATSAPP_TEMPLATE_LANGUAGE') || 'en';
+const WA_SHARED_SECRET = Deno.env.get('WHATSAPP_SHARED_SECRET') ?? '';
+// Meta starts a new number at 250 business-started conversations a day.
+const WA_DAILY_LIMIT = Number(Deno.env.get('WHATSAPP_DAILY_LIMIT') || 250);
+// Kept well inside the function's time limit; the job runs hourly and picks up the rest.
+const WA_MAX_PER_RUN = 100;
+const APP_URL = (Deno.env.get('APP_URL') || 'https://office.kapsca.in').replace(/\/+$/, '');
+const waConfigured = () => Boolean(WA_TOKEN && WA_PHONE_NUMBER_ID);
+
+/**
+ * Our templates. `name` is the template's name in WhatsApp Manager; `text` is
+ * its body exactly as submitted (docs/whatsapp.md), used here only to log what
+ * the client received.
+ */
+const WA_TEMPLATES = {
+  upload_link: {
+    name: 'document_upload_link',
+    label: 'Upload link',
+    text: 'Dear {{1}}, please use this secure link to send us your sales and purchase invoices, bank statements and other documents. You can upload any time during the month, from your phone or computer: {{2}}\n\nThank you,\nKAPS & Co.\nReply STOP if you do not want these messages.',
+  },
+  upload_reminder: {
+    name: 'document_upload_reminder',
+    label: 'Upload reminder',
+    text: 'Dear {{1}}, this is a reminder to upload your documents for {{2}} by {{3}}. Once everything is uploaded, please tap "I\'ve sent everything" on the page. Your secure link: {{4}}\n\nThank you,\nKAPS & Co.\nReply STOP if you do not want these messages.',
+  },
+  upload_overdue: {
+    name: 'document_upload_overdue',
+    label: 'Upload overdue',
+    text: 'Dear {{1}}, we have not yet received confirmation that all your documents for {{2}} are uploaded. They were due by {{3}}. Please upload them as soon as possible using your secure link: {{4}}\n\nThank you,\nKAPS & Co.\nReply STOP if you do not want these messages.',
+  },
+  document_ready: {
+    name: 'document_ready',
+    label: 'Document ready',
+    text: 'Dear {{1}}, the document you asked us for is ready: {{2}}. Reply YES to this message to receive it here.\n\nThank you,\nKAPS & Co.\nReply STOP if you do not want these messages.',
+  },
+} as const;
+type WaTemplateKey = keyof typeof WA_TEMPLATES;
+
+// Must match CUTOFF_DAY in src/app/utils/clientUploads.ts.
+const UPLOAD_CUTOFF_DAY = 5;
+// Last month's documents: a reminder from the 2nd to the cut-off, then one
+// overdue message up to the 10th. Each at most once per client per month.
+const UPLOAD_REMINDER_FROM_DAY = 2;
+const UPLOAD_OVERDUE_UNTIL_DAY = 10;
+
+/** A number as Meta wants it (91XXXXXXXXXX), or null. Indian mobiles only. */
+function waNumber(raw: unknown): string | null {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (/^[6-9]\d{9}$/.test(digits)) return `91${digits}`;
+  if (/^0[6-9]\d{9}$/.test(digits)) return `91${digits.slice(1)}`;
+  if (/^91[6-9]\d{9}$/.test(digits)) return digits;
+  if (/^0091[6-9]\d{9}$/.test(digits)) return digits.slice(2);
+  return null;
+}
+
+/** The first Indian mobile number in free text such as "98250 12345 / 0261-2345678". */
+function firstMobile(raw: unknown): string | null {
+  const text = String(raw ?? '');
+  for (const m of text.matchAll(/(?:\+?91[\s-]?|0)?[6-9](?:[\s-]?\d){9}/g)) {
+    const n = waNumber(m[0]);
+    if (n) return n;
+  }
+  return null;
+}
+
+/** Where a client's messages go: the number saved for WhatsApp, else their mobile. */
+const clientWaNumber = (cl: any): string | null =>
+  waNumber(cl.whatsapp_number) || firstMobile(cl.mobile_number) || firstMobile(cl.contact);
+
+const WA_CLIENT_COLUMNS = 'id, name, status, pan, mobile_number, contact, whatsapp_number, whatsapp_opt_in, whatsapp_opt_in_at, whatsapp_opt_in_by_name, whatsapp_opted_out_at';
+
+/** Today's day of the month in India. */
+function indiaDayOfMonth(): number {
+  return new Date(Date.now() + 5.5 * 3600 * 1000).getUTCDate();
+}
+
+/** Template values may not hold line breaks or runs of spaces. */
+const waParam = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 900);
+
+async function waSentLast24h(): Promise<number> {
+  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const { count } = await supabase.from('whatsapp_messages')
+    .select('id', { count: 'exact', head: true }).eq('direction', 'out')
+    // Answers to a client (the menu) do not count towards Meta's limit.
+    .not('template', 'is', null).gte('created_at', since);
+  return count || 0;
+}
+
+/** Hand one message to Meta. `retryable` marks a network fault or Meta outage. */
+async function waPost(to: string, message: Record<string, unknown>): Promise<{ ok: true; id: string | null } | { ok: false; error: string; retryable: boolean }> {
+  let res: Response;
+  try {
+    res = await fetch(`https://graph.facebook.com/${WA_API_VERSION}/${WA_PHONE_NUMBER_ID}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, ...message }),
+    });
+  } catch (e) {
+    return { ok: false, error: `Could not reach WhatsApp: ${e instanceof Error ? e.message : String(e)}`, retryable: true };
+  }
+  const json: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = json?.error?.error_data?.details || json?.error?.message || `WhatsApp refused the message (HTTP ${res.status})`;
+    return { ok: false, error, retryable: res.status >= 500 || res.status === 429 };
+  }
+  return { ok: true, id: json?.messages?.[0]?.id ?? null };
+}
+
+/**
+ * Send one template message and log it. With `ref`, sends at most once per
+ * client: a second call finds the logged row and returns `skipped`.
+ */
+async function waSendTemplate(opts: {
+  clientId: string; to: string; template: WaTemplateKey; params: string[];
+  ref?: string | null; actor?: { id: string; name: string } | null;
+}): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
+  const tpl = WA_TEMPLATES[opts.template];
+  const params = opts.params.map(waParam);
+  const body = tpl.text.replace(/\{\{(\d+)\}\}/g, (_, n) => params[Number(n) - 1] ?? '');
+
+  const { data: row, error: insertError } = await supabase.from('whatsapp_messages').insert({
+    client_id: opts.clientId,
+    wa_number: opts.to,
+    direction: 'out',
+    template: opts.template,
+    params,
+    body,
+    ref: opts.ref ?? null,
+    status: 'queued',
+    sent_by_id: opts.actor?.id ?? null,
+    sent_by_name: opts.actor?.name ?? 'Automatic',
+  }).select('id').single();
+  if (insertError) {
+    if ((insertError as any).code === '23505') return { ok: false, skipped: true };
+    throw insertError;
+  }
+
+  const fail = async (message: string, retryable: boolean) => {
+    // A network fault or Meta outage: forget the attempt so the next run tries
+    // again. A refusal (bad number, template not approved): keep it, so staff
+    // see why and the job does not repeat it every hour.
+    if (retryable && opts.ref) {
+      await supabase.from('whatsapp_messages').delete().eq('id', row.id);
+    } else {
+      await supabase.from('whatsapp_messages').update({
+        status: 'failed', error: message.slice(0, 500), status_at: new Date().toISOString(),
+      }).eq('id', row.id);
+    }
+    return { ok: false, error: message };
+  };
+
+  if (LOCAL_TEST) {
+    console.log(`[LOCAL_TEST] WhatsApp not sent to ${opts.to}: ${body}`);
+    await supabase.from('whatsapp_messages').update({ status: 'sent', wa_message_id: `local-${row.id}` }).eq('id', row.id);
+    return { ok: true };
+  }
+
+  const result = await waPost(opts.to, {
+    type: 'template',
+    template: {
+      name: tpl.name,
+      language: { code: WA_LANGUAGE },
+      components: [{ type: 'body', parameters: params.map(text => ({ type: 'text', text })) }],
+    },
+  });
+  if (!result.ok) return fail(result.error, result.retryable);
+  await supabase.from('whatsapp_messages').update({
+    wa_message_id: result.id, status: 'sent', status_at: new Date().toISOString(),
+  }).eq('id', row.id);
+  return { ok: true };
+}
+
+// Two automatic systems answering each other must not go on for ever.
+const WA_MAX_REPLIES_PER_HOUR = 30;
+// After an outage Meta delivers old messages late; those are left to staff.
+const WA_REPLY_WITHIN_MS = 60 * 60 * 1000;
+
+/** Answer a client who has just written to us, and log it. True when it went. */
+async function waSendReply(to: string, clientId: string | null, reply: Exclude<MenuReply, { kind: 'want' }>): Promise<boolean> {
+  if (!waConfigured() && !LOCAL_TEST) return false;
+  const { count } = await supabase.from('whatsapp_messages')
+    .select('id', { count: 'exact', head: true }).eq('direction', 'out').eq('wa_number', to)
+    .is('template', null).gte('created_at', new Date(Date.now() - 3600 * 1000).toISOString());
+  if ((count || 0) >= WA_MAX_REPLIES_PER_HOUR) return false;
+
+  let text = reply.text;
+  let linkMissing = false;
+  if (reply.kind === 'upload-link') {
+    const { data: link } = await supabase.from('client_upload_links')
+      .select('token, active').eq('client_id', clientId).maybeSingle();
+    linkMissing = !link?.active;
+    text = link?.active ? `${reply.text}\n${APP_URL}/upload/${link.token}` : reply.fallback;
+  }
+  const message = reply.kind === 'list'
+    ? {
+      type: 'interactive',
+      interactive: { type: 'list', body: { text }, action: { button: reply.button, sections: [{ rows: reply.rows }] } },
+    }
+    : { type: 'text', text: { body: text, preview_url: false } };
+
+  const result = LOCAL_TEST ? { ok: true as const, id: `local-${crypto.randomUUID()}` } : await waPost(to, message);
+  if (LOCAL_TEST) console.log(`[LOCAL_TEST] WhatsApp reply not sent to ${to}: ${text}`);
+  const { error } = await supabase.from('whatsapp_messages').insert({
+    client_id: clientId, wa_number: to, direction: 'out', sent_by_name: 'Automatic',
+    body: reply.kind === 'list' ? `${text}\n${reply.rows.map(r => `• ${r.title}`).join('\n')}` : text,
+    ...(result.ok ? { status: 'sent', wa_message_id: result.id } : { status: 'failed', error: result.error.slice(0, 500) }),
+  });
+  if (error) console.log('Could not log a WhatsApp reply:', error);
+  // With no link to give, staff must act, so this counts as unanswered.
+  return result.ok && !linkMissing;
+}
+
+// ---- Documents from the vault ------------------------------------------------
+//
+// A file goes out only when all of these hold: staff confirmed the number
+// (WhatsApp on), the person gave the last 4 characters of the client's PAN, and
+// staff allowed the document on WhatsApp. Anything else becomes a request for
+// staff.
+
+const PAN_TRIES = 3;
+const PAN_LOCK_MS = 24 * 3600 * 1000;
+const PAN_ANSWER_WITHIN_MS = 15 * 60 * 1000;
+const PAN_GOOD_FOR_MS = 30 * 60 * 1000;
+// WhatsApp allows free replies for 24 hours after the client writes.
+const WA_WINDOW_MS = 23.5 * 3600 * 1000;
+
+type Handled = { answered: boolean; notify: string | null };
+type NamedWant = Extract<DocumentWant, { kind: 'document' }>;
+type Want = DocumentWant | { kind: 'ready' };
+
+const say = async (to: string, clientId: string, text: string, notify: string | null = null): Promise<Handled> =>
+  ({ answered: await waSendReply(to, clientId, { kind: 'text', text }), notify });
+
+const wantFor = (doc: any): NamedWant => ({
+  kind: 'document', docType: doc.doc_type, period: doc.period, label: documentLabel(doc.doc_type, doc.period, doc.title),
+});
+
+/** Put a request on the staff list. False when the client had already asked. */
+async function addDocumentRequest(cl: any, number: string, want: NamedWant, verified: boolean, note = ''): Promise<boolean> {
+  const { error } = await supabase.from('client_document_requests').insert({
+    client_id: cl.id, wa_number: number, doc_type: want.docType, period: want.period, label: want.label, verified, note,
+  });
+  if (error && (error as any).code !== '23505') throw error;
+  if (error && verified) {
+    // Asked before without passing the check, and has passed it now.
+    await supabase.from('client_document_requests').update({ verified: true, note })
+      .eq('client_id', cl.id).eq('wa_number', number).eq('label', want.label).eq('status', 'open');
+  }
+  await broadcastChange('client-documents');
+  return !error;
+}
+
+/** Send one file. The caller has made every check. */
+async function sendVaultDocument(to: string, doc: any): Promise<boolean> {
+  const label = documentLabel(doc.doc_type, doc.period, doc.title);
+  let result: { ok: true; id: string | null } | { ok: false; error: string };
+  const { data: signed, error } = await supabase.storage.from(VAULT_BUCKET).createSignedUrl(doc.storage_path, 600);
+  if (error || !signed) {
+    result = { ok: false, error: 'The file could not be opened' };
+  } else if (LOCAL_TEST) {
+    console.log(`[LOCAL_TEST] WhatsApp document not sent to ${to}: ${label}`);
+    result = { ok: true, id: `local-${crypto.randomUUID()}` };
+  } else {
+    result = await waPost(to, IMAGE_EXTENSIONS.includes(fileExtension(doc.file_name))
+      ? { type: 'image', image: { link: signed.signedUrl, caption: label } }
+      : { type: 'document', document: { link: signed.signedUrl, filename: doc.file_name, caption: label } });
+  }
+  const { error: logError } = await supabase.from('whatsapp_messages').insert({
+    client_id: doc.client_id, wa_number: to, direction: 'out', sent_by_name: 'Automatic',
+    body: `Document: ${label} (${doc.file_name})`,
+    // Read by the delivery reports, in case it fails after Meta accepted it.
+    params: { documentId: String(doc.id) },
+    ...(result.ok ? { status: 'sent', wa_message_id: result.id } : { status: 'failed', error: result.error.slice(0, 500) }),
+  });
+  if (logError) console.log('Could not log a WhatsApp document:', logError);
+  return result.ok;
+}
+
+/** The person has passed every check: send what they want, or say it is coming. */
+async function giveDocument(to: string, cl: any, want: Want): Promise<Handled> {
+  const shared = () => supabase.from('client_documents').select('*').eq('client_id', cl.id).eq('share_on_whatsapp', true);
+  const couldNotSend = async (doc: any): Promise<Handled> => {
+    await addDocumentRequest(cl, to, wantFor(doc), true, 'WhatsApp could not deliver the file.');
+    return say(to, cl.id, 'Sorry, we could not send the file just now. Our team will help you with it.',
+      `${documentLabel(doc.doc_type, doc.period, doc.title)} could not be sent on WhatsApp. Please send it another way.`);
+  };
+
+  if (want.kind === 'ready') {
+    const { data: waiting, error } = await supabase.from('client_document_requests').select('*')
+      .eq('client_id', cl.id).eq('wa_number', to).eq('status', 'ready').order('created_at').limit(10);
+    if (error) throw error;
+    let failed: Handled | null = null;
+    for (const r of waiting || []) {
+      const { data: doc } = await shared().eq('id', r.document_id).maybeSingle();
+      // Claim it first, so two messages at once cannot send it twice.
+      const { data: mine } = await supabase.from('client_document_requests')
+        .update({ status: doc ? 'sent' : 'open', updated_at: new Date().toISOString() })
+        .eq('id', r.id).eq('status', 'ready').select('id');
+      if (doc && mine?.length && !await sendVaultDocument(to, doc)) failed = await couldNotSend(doc);
+    }
+    await broadcastChange('client-documents');
+    return failed || { answered: true, notify: null };
+  }
+
+  if (want.kind === 'list') {
+    const { data: docs, error } = await shared().not('doc_type', 'in', `(${MENU_TYPES.join(',')})`)
+      .order('uploaded_at', { ascending: false }).order('id', { ascending: false }).limit(9);
+    if (error) throw error;
+    const answered = await waSendReply(to, cl.id, {
+      kind: 'list',
+      text: docs?.length ? `Documents we have for ${cl.name}:` : `We have no other documents ready for ${cl.name} yet.`,
+      button: 'Choose a document',
+      rows: [
+        ...(docs || []).map((d: any) => {
+          const label = documentLabel(d.doc_type, d.period, d.title);
+          return { id: optionId('file', String(d.id), cl.id), title: cut(label, 24), ...(label.length > 24 ? { description: cut(label, 72) } : {}) };
+        }),
+        { id: optionId('docs', 'else', cl.id), title: 'Something else', description: 'Ask our team for another document' },
+      ],
+    });
+    return { answered, notify: null };
+  }
+
+  if (want.kind === 'file') {
+    const { data: doc } = await shared().eq('id', want.documentId).maybeSingle();
+    if (!doc) return say(to, cl.id, 'That document is no longer available. Send "Hi" to see the menu.');
+    return await sendVaultDocument(to, doc) ? { answered: true, notify: null } : couldNotSend(doc);
+  }
+
+  // A named document. Without its period ("earlier year") only staff can tell which.
+  if (want.period || (want.docType !== 'other' && DOCUMENT_TYPES[want.docType]?.period === 'none')) {
+    const query = shared().eq('doc_type', want.docType);
+    const { data, error } = await (want.period ? query.eq('period', want.period) : query.is('period', null))
+      .order('uploaded_at', { ascending: false }).order('id', { ascending: false }).limit(1);
+    if (error) throw error;
+    // The newest, where a return was revised.
+    if (data?.[0]) return await sendVaultDocument(to, data[0]) ? { answered: true, notify: null } : couldNotSend(data[0]);
+  }
+
+  // Not in the vault.
+  const isNew = await addDocumentRequest(cl, to, want, true);
+  return say(to, cl.id, isNew
+    ? `${want.label} is not ready to send yet. We have asked our team for it, and will send it here when it is ready.`
+    : `You have already asked for this: ${want.label}. Our team is working on it, and we will send it here when it is ready.`,
+  isNew ? `Asked for: ${want.label}. It is not in the Document Vault. Upload it there and WhatsApp will send it.` : null);
+}
+
+const isLocked = (check: any) => Boolean(check?.locked_until && Date.parse(check.locked_until) > Date.now());
+
+/** A client asked for a document: make sure it is them before giving it. */
+async function handleWant(to: string, cl: any, want: Want): Promise<Handled> {
+  const toStaff = async (why: string): Promise<Handled> => {
+    if (want.kind === 'document') await addDocumentRequest(cl, to, want, false, why);
+    return say(to, cl.id, 'Thank you. Our team will contact you about this during office hours.',
+      `Asked for: ${want.kind === 'document' ? want.label : 'a document'}. ${why}`);
+  };
+  if (!cl.pan) return toStaff('The client has no PAN on record to check who is asking, so nothing was sent.');
+  if (!canReceiveFiles(cl, to)) return toStaff('This WhatsApp number is not confirmed for the client, so nothing was sent. Check who is asking.');
+
+  const { data: check, error: checkError } = await supabase.from('whatsapp_checks').select('*').eq('wa_number', to).maybeSingle();
+  if (checkError) throw checkError;
+  if (isLocked(check)) return toStaff('The PAN check failed too many times, so nothing was sent. Check who is asking.');
+  if (check?.client_id === cl.id && check.verified_until && Date.parse(check.verified_until) > Date.now()) {
+    return giveDocument(to, cl, want);
+  }
+  const { error } = await supabase.from('whatsapp_checks').upsert({
+    wa_number: to, client_id: cl.id, pending: want, pending_at: new Date().toISOString(), verified_until: null,
+  }, { onConflict: 'wa_number' });
+  if (error) throw error;
+  return say(to, cl.id, `To keep your documents safe, please reply with the last 4 characters of the PAN of ${cl.name}. For example, 234F.`);
+}
+
+/** Whether this number was asked for a PAN just now, and for which client. */
+async function panCheckState(from: string): Promise<{ pending: any | null; locked: boolean }> {
+  const { data, error } = await supabase.from('whatsapp_checks').select('*').eq('wa_number', from).maybeSingle();
+  if (error) throw error;
+  const waiting = data?.pending && Date.now() - Date.parse(data.pending_at) < PAN_ANSWER_WITHIN_MS;
+  return { pending: waiting ? data : null, locked: isLocked(data) };
+}
+
+async function handlePanAnswer(from: string, cl: any, check: any, text: string): Promise<Handled> {
+  // Count the try before looking at it, and only if no other message got there
+  // first, so a burst of guesses gets no more tries than one at a time would.
+  const tries = (check.attempts || 0) + 1;
+  const { data: counted, error } = await supabase.from('whatsapp_checks').update({ attempts: tries })
+    .eq('wa_number', from).eq('attempts', check.attempts || 0).not('pending', 'is', null).select('wa_number');
+  if (error) throw error;
+  if (!counted?.length) return { answered: true, notify: null };
+
+  const finish = async (changes: Record<string, unknown>) => {
+    const { error: saveError } = await supabase.from('whatsapp_checks')
+      .update({ attempts: 0, pending: null, pending_at: null, ...changes }).eq('wa_number', from);
+    if (saveError) throw saveError;
+  };
+  if (canReceiveFiles(cl, from) && panMatches(text, cl.pan)) {
+    await finish({ verified_until: new Date(Date.now() + PAN_GOOD_FOR_MS).toISOString() });
+    return giveDocument(from, cl, check.pending as Want);
+  }
+  if (tries >= PAN_TRIES) {
+    await finish({ locked_until: new Date(Date.now() + PAN_LOCK_MS).toISOString() });
+    return say(from, cl.id, 'That does not match our records. For safety we have stopped here, and our team will contact you.',
+      `Someone on +${from} failed the PAN check ${PAN_TRIES} times while asking for a document. Nothing was sent.`);
+  }
+  const left = PAN_TRIES - tries;
+  return say(from, cl.id, `That does not match our records. Please try again (${left} ${left === 1 ? 'try' : 'tries'} left).`);
+}
+
+/**
+ * A document was uploaded: give it to whoever is waiting for it. Returns what
+ * happened, for the member of staff: 'sent', 'told' (the client must reply to
+ * get it), 'ready' (goes when the client next writes), 'manual' (staff must
+ * send it) or 'saved' (nobody was waiting).
+ */
+async function answerWaitingRequests(client: any, doc: any, requestId: string | null): Promise<string> {
+  const { data: open, error } = await supabase.from('client_document_requests').select('*')
+    .eq('client_id', client.id).eq('status', 'open');
+  if (error) throw error;
+  const fits = (open || []).filter((r: any) => String(r.id) === requestId
+    || (doc.doc_type !== 'other' && r.doc_type === doc.doc_type
+      && (r.period ?? null) === (doc.period ?? null) && r.label === documentLabel(doc.doc_type, doc.period)));
+  let outcome = 'saved';
+  for (const r of fits) {
+    if (!doc.share_on_whatsapp || !r.verified || !canReceiveFiles(client, r.wa_number)) { outcome = 'manual'; continue; }
+    const move = async (from: string, to: string) => {
+      const { data, error: moveError } = await supabase.from('client_document_requests')
+        .update({ status: to, document_id: doc.id, updated_at: new Date().toISOString() }).eq('id', r.id).eq('status', from).select('id');
+      if (moveError) throw moveError;
+      return Boolean(data?.length);
+    };
+    const { data: last } = await supabase.from('whatsapp_messages').select('created_at').eq('wa_number', r.wa_number)
+      .eq('direction', 'in').order('created_at', { ascending: false }).limit(1);
+    const inWindow = last?.[0] && Date.now() - Date.parse(last[0].created_at) < WA_WINDOW_MS;
+    const stopped = Boolean(client.whatsapp_opted_out_at && !client.whatsapp_opt_in);
+    if (inWindow && !stopped && (waConfigured() || LOCAL_TEST)) {
+      if (!await move('open', 'sent')) continue; // Another upload answered it.
+      if (await sendVaultDocument(r.wa_number, doc)) { outcome = 'sent'; continue; }
+      await move('sent', 'open');
+      outcome = 'manual';
+      continue;
+    }
+    if (!await move('open', 'ready')) continue;
+    outcome = 'ready';
+    if (waConfigured() && client.whatsapp_opt_in && await waSentLast24h() < WA_DAILY_LIMIT) {
+      const told = await waSendTemplate({ clientId: client.id, to: r.wa_number, template: 'document_ready', params: [client.name, r.label] });
+      if (told.ok) outcome = 'told';
+    }
+  }
+  return outcome;
+}
+
+/** Why a client cannot be messaged, or null when they can. */
+function waBlocker(cl: any): string | null {
+  if (!waConfigured()) return 'WhatsApp is not set up yet. See docs/whatsapp.md.';
+  if (!cl.whatsapp_opt_in) return `${cl.name} has not agreed to WhatsApp messages. Turn WhatsApp on for them first.`;
+  if (!clientWaNumber(cl)) return `${cl.name} has no valid mobile number for WhatsApp.`;
+  return null;
+}
+
+const sharedSecretOk = (c: any) =>
+  Boolean(WA_SHARED_SECRET) && c.req.header('x-whatsapp-secret') === WA_SHARED_SECRET;
+
+// Record a client's consent (or withdraw it), and the number to use.
+app.put('/make-server-0abfa7cf/whatsapp/clients/:clientId', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const clientId = c.req.param('clientId');
+    if (!inScope(await uploadClientScope(actor), clientId)) return c.json({ success: false, error: 'Client not found' }, 404);
+    const { data: cl } = await supabase.from('clients').select(WA_CLIENT_COLUMNS).eq('id', clientId).maybeSingle();
+    if (!cl) return c.json({ success: false, error: 'Client not found' }, 404);
+
+    const body = await c.req.json();
+    const changes: Record<string, any> = {};
+    if (typeof body.number === 'string') {
+      if (body.number.trim() && !waNumber(body.number)) {
+        return c.json({ success: false, error: 'Enter a 10-digit Indian mobile number.' }, 400);
+      }
+      changes.whatsapp_number = waNumber(body.number);
+    }
+    if (typeof body.optIn === 'boolean') {
+      changes.whatsapp_opt_in = body.optIn;
+      if (body.optIn) {
+        const number = 'whatsapp_number' in changes ? changes.whatsapp_number || clientWaNumber({ ...cl, whatsapp_number: null }) : clientWaNumber(cl);
+        if (!number) return c.json({ success: false, error: `${cl.name} has no valid mobile number. Enter one first.` }, 400);
+        changes.whatsapp_opt_in_at = new Date().toISOString();
+        changes.whatsapp_opt_in_by_name = actor.name;
+        changes.whatsapp_opted_out_at = null;
+      }
+    }
+    if (!Object.keys(changes).length) return c.json({ success: false, error: 'Nothing to change' }, 400);
+
+    const { error } = await supabase.from('clients').update(changes).eq('id', clientId);
+    if (error) throw error;
+    await broadcastChange('client-uploads');
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error updating client WhatsApp settings:', error);
+    return c.json({ success: false, error: 'Failed to save WhatsApp settings' }, 500);
+  }
+});
+
+// Send a client their upload link.
+app.post('/make-server-0abfa7cf/whatsapp/send-upload-link', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const body = await c.req.json();
+    const clientId = String(body.clientId || '');
+    if (!clientId || !inScope(await uploadClientScope(actor), clientId)) return c.json({ success: false, error: 'Client not found' }, 404);
+
+    const [{ data: cl }, { data: link }] = await Promise.all([
+      supabase.from('clients').select(WA_CLIENT_COLUMNS).eq('id', clientId).maybeSingle(),
+      supabase.from('client_upload_links').select('token, active').eq('client_id', clientId).maybeSingle(),
+    ]);
+    if (!cl) return c.json({ success: false, error: 'Client not found' }, 404);
+    const blocker = waBlocker(cl);
+    if (blocker) return c.json({ success: false, error: blocker }, 400);
+    if (!link?.active) return c.json({ success: false, error: 'This client has no active upload link.' }, 400);
+    if (await waSentLast24h() >= WA_DAILY_LIMIT) {
+      return c.json({ success: false, error: `The daily WhatsApp limit (${WA_DAILY_LIMIT}) is reached. Try again tomorrow.` }, 429);
+    }
+
+    const result = await waSendTemplate({
+      clientId, to: clientWaNumber(cl)!, template: 'upload_link',
+      params: [cl.name, `${APP_URL}/upload/${link.token}`],
+      actor: { id: actor.id, name: actor.name },
+    });
+    await broadcastChange('client-uploads');
+    if (!result.ok) return c.json({ success: false, error: result.error || 'The message was not sent' }, 502);
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error sending WhatsApp upload link:', error);
+    return c.json({ success: false, error: 'Failed to send the WhatsApp message' }, 500);
+  }
+});
+
+// A client's WhatsApp history, newest first.
+app.get('/make-server-0abfa7cf/whatsapp/messages', async (c) => {
+  try {
+    const actor = await uploadStaff(c);
+    if (!actor) return c.json({ success: false, error: 'You do not have access to Client Uploads' }, 403);
+    const clientId = String(c.req.query('clientId') || '');
+    if (!clientId || !inScope(await uploadClientScope(actor), clientId)) return c.json({ success: false, error: 'Client not found' }, 404);
+    const { data, error } = await supabase.from('whatsapp_messages')
+      .select('id, direction, template, body, status, error, sent_by_name, created_at, status_at')
+      .eq('client_id', clientId).order('created_at', { ascending: false }).limit(50);
+    if (error) throw error;
+    return c.json({
+      success: true,
+      data: (data || []).map((m: any) => ({
+        id: String(m.id),
+        direction: m.direction,
+        template: m.template ? (WA_TEMPLATES[m.template as WaTemplateKey]?.label || m.template) : null,
+        body: m.body,
+        status: m.status,
+        error: m.error || null,
+        sentByName: m.sent_by_name || '',
+        createdAt: m.created_at,
+        statusAt: m.status_at,
+      })),
+    });
+  } catch (error) {
+    console.log('Error fetching WhatsApp messages:', error);
+    return c.json({ success: false, error: 'Failed to load WhatsApp messages' }, 500);
+  }
+});
+
+// Daily job: remind clients who have not confirmed last month's documents.
+// Called by pg_cron (supabase/sql/schedule-whatsapp-reminders.sql).
+app.post('/make-server-0abfa7cf/whatsapp/run-reminders', async (c) => {
+  try {
+    if (!sharedSecretOk(c)) return c.json({ success: false, error: 'Not allowed' }, 403);
+    if (!waConfigured()) return c.json({ success: true, data: { sent: 0, note: 'WhatsApp is not set up' } });
+
+    const day = indiaDayOfMonth();
+    const template: WaTemplateKey | null =
+      day >= UPLOAD_REMINDER_FROM_DAY && day <= UPLOAD_CUTOFF_DAY ? 'upload_reminder'
+        : day > UPLOAD_CUTOFF_DAY && day <= UPLOAD_OVERDUE_UNTIL_DAY ? 'upload_overdue'
+          : null;
+    if (!template) return c.json({ success: true, data: { sent: 0, note: `No reminders on day ${day}` } });
+
+    const period = indiaMonth(-1);
+    const ref = `${template}:${period}`;
+    const dueBy = `${UPLOAD_CUTOFF_DAY} ${periodLabel(indiaMonth(0))}`;
+
+    const [clients, links, periods, already] = await Promise.all([
+      selectAll<any>(() => supabase.from('clients').select(WA_CLIENT_COLUMNS).eq('whatsapp_opt_in', true).order('id')),
+      selectAll<any>(() => supabase.from('client_upload_links').select('client_id, token').eq('active', true).order('client_id')),
+      selectAll<any>(() => supabase.from('client_upload_periods').select('client_id, status').eq('period', period).order('client_id')),
+      selectAll<any>(() => supabase.from('whatsapp_messages').select('client_id').eq('ref', ref).order('id')),
+    ]);
+    const tokenBy = new Map(links.map(l => [l.client_id, l.token]));
+    const done = new Set(periods.filter(p => p.status !== 'open').map(p => p.client_id));
+    const sentAlready = new Set(already.map(m => m.client_id));
+
+    const due = clients.filter(cl =>
+      tokenBy.has(cl.id) && !done.has(cl.id) && !sentAlready.has(cl.id) && clientWaNumber(cl)
+      && (!cl.status || String(cl.status).trim().toLowerCase() === 'active'));
+
+    const room = Math.max(0, Math.min(WA_MAX_PER_RUN, WA_DAILY_LIMIT - await waSentLast24h()));
+    let sent = 0, failed = 0;
+    for (const cl of due.slice(0, room)) {
+      const result = await waSendTemplate({
+        clientId: cl.id, to: clientWaNumber(cl)!, template, ref,
+        params: [cl.name, periodLabel(period), dueBy, `${APP_URL}/upload/${tokenBy.get(cl.id)}`],
+      });
+      if (result.ok) sent++; else if (!result.skipped) failed++;
+    }
+    if (sent || failed) await broadcastChange('client-uploads');
+    return c.json({ success: true, data: { template, period, due: due.length, sent, failed, leftForNextRun: Math.max(0, due.length - room) } });
+  } catch (error) {
+    console.log('Error running WhatsApp reminders:', error);
+    return c.json({ success: false, error: 'Failed to run reminders' }, 500);
+  }
+});
+
+const WA_STATUS_RANK: Record<string, number> = { queued: 0, sent: 1, delivered: 2, read: 3 };
+
+// Meta's delivery reports and client replies, passed on by whatsapp-webhook.
+app.post('/make-server-0abfa7cf/whatsapp/webhook-events', async (c) => {
+  try {
+    if (!sharedSecretOk(c)) return c.json({ success: false, error: 'Not allowed' }, 403);
+    const payload = await c.req.json();
+    let changed = false;
+    let allClients: any[] | null = null;
+
+    for (const entry of payload?.entry || []) {
+      for (const change of entry?.changes || []) {
+        const value = change?.value || {};
+
+        // Delivery reports: sent -> delivered -> read, or failed.
+        for (const s of value.statuses || []) {
+          if (!s?.id || !s?.status) continue;
+          const { data: row } = await supabase.from('whatsapp_messages')
+            .select('id, status, client_id, wa_number, params').eq('wa_message_id', s.id).maybeSingle();
+          if (!row) continue;
+          const moves = s.status === 'failed'
+            ? row.status !== 'read'
+            : (WA_STATUS_RANK[s.status] ?? -1) > (WA_STATUS_RANK[row.status] ?? 99);
+          if (!moves) continue;
+          const at = s.timestamp ? new Date(Number(s.timestamp) * 1000).toISOString() : new Date().toISOString();
+          const err = s.errors?.[0];
+          await supabase.from('whatsapp_messages').update({
+            status: s.status, status_at: at,
+            ...(s.status === 'failed' ? { error: String(err?.error_data?.details || err?.title || err?.message || 'Not delivered').slice(0, 500) } : {}),
+          }).eq('id', row.id);
+          changed = true;
+
+          // Meta took a document but could not deliver it: back to staff.
+          if (s.status === 'failed' && row.params?.documentId && row.client_id) {
+            const [{ data: doc }, { data: owner }] = await Promise.all([
+              supabase.from('client_documents').select('*').eq('id', row.params.documentId).maybeSingle(),
+              supabase.from('clients').select('id, name').eq('id', row.client_id).maybeSingle(),
+            ]);
+            if (doc && owner) {
+              await addDocumentRequest(owner, row.wa_number, wantFor(doc), true, 'WhatsApp could not deliver the file.');
+              for (const userId of await uploadRecipients(owner.name)) {
+                await notifyUser(userId, 'client-document', `WhatsApp to ${owner.name}`, `${wantFor(doc).label} was not delivered. Please send it another way.`);
+              }
+            }
+          }
+        }
+
+        // Replies from clients.
+        for (const m of value.messages || []) {
+          const from = waNumber(m?.from);
+          if (!from || !m?.id) continue;
+          const text = m.text?.body || m.button?.text || m.interactive?.button_reply?.title
+            || m.interactive?.list_reply?.title || `[${m.type || 'message'}]`;
+
+          if (!allClients) allClients = await selectAll<any>(() => supabase.from('clients').select(WA_CLIENT_COLUMNS).order('id'));
+          // Prefer a client whose WhatsApp is on, then any client with that number.
+          const matches = allClients.filter(cl => clientWaNumber(cl) === from);
+          const firstMatch = matches.find(x => x.whatsapp_opt_in) || matches[0] || null;
+          const word = String(text).trim().toLowerCase();
+          const isStop = ['stop', 'unsubscribe', 'stop all'].includes(word);
+          const isStart = word === 'start';
+
+          const active = matches.filter(x => !x.status || String(x.status).trim().toLowerCase() === 'active');
+          const tapped = m.interactive?.list_reply?.id || m.interactive?.button_reply?.id;
+          const typed = !tapped && !isStop && !isStart && active.length > 0;
+          const panState = typed ? await panCheckState(from) : { pending: null, locked: false };
+
+          // An answer to the PAN check comes before the menu.
+          const checkClient = panState.pending && isPanAnswer(String(text))
+            ? active.find(x => x.id === panState.pending.client_id) ?? null : null;
+
+          const plan = isStop || checkClient ? null : planMenuReply({
+            text: String(text), optionId: tapped, clients: active, now: new Date(),
+          });
+          const cl = checkClient || matches.find(x => x.id === plan?.clientId) || firstMatch;
+
+          const { data: inserted, error } = await supabase.from('whatsapp_messages').upsert({
+            client_id: cl?.id ?? null, wa_number: from, direction: 'in',
+            body: checkClient ? '[Answer to the PAN check]' : String(text).slice(0, 4000),
+            wa_message_id: m.id, status: 'received', sent_by_name: cl?.name || m?.from,
+          }, { onConflict: 'wa_message_id', ignoreDuplicates: true }).select('id');
+          if (error) throw error;
+          if (!inserted?.length) continue; // Meta sent this one before.
+          changed = true;
+
+          // One phone can serve several clients: STOP covers all of them, and
+          // START brings back the ones STOP switched off.
+          const optedOut = matches.filter(x => x.whatsapp_opted_out_at && !x.whatsapp_opt_in);
+          if (isStop && matches.length) {
+            const { error: stopError } = await supabase.from('clients')
+              .update({ whatsapp_opt_in: false, whatsapp_opted_out_at: new Date().toISOString() }).in('id', matches.map(x => x.id));
+            if (stopError) throw stopError;
+          } else if (isStart && cl) {
+            const back = optedOut.length ? optedOut : cl.whatsapp_opt_in ? [] : [cl];
+            if (back.length) {
+              const { error: startError } = await supabase.from('clients').update({
+                whatsapp_opt_in: true, whatsapp_opt_in_at: new Date().toISOString(),
+                whatsapp_opt_in_by_name: 'Client (replied START)', whatsapp_opted_out_at: null,
+              }).in('id', back.map(x => x.id));
+              if (startError) throw startError;
+            }
+          }
+          if (isStop || isStart) allClients = null; // Read again for the next message.
+
+          // The menu. A client who said STOP gets no automatic answers, except
+          // to START. If an answer cannot be sent, staff get the message instead.
+          const reply: MenuReply | null = isStop
+            ? (matches.length ? { kind: 'text', text: 'You will not receive any more messages from KAPS & Co. on WhatsApp. Reply START to turn them back on.' } : null)
+            : plan?.reply ?? null;
+          const recent = !m.timestamp || Date.now() - Number(m.timestamp) * 1000 < WA_REPLY_WITHIN_MS;
+          const silent = !recent || (optedOut.length > 0 && !isStop && !isStart);
+          let handled: Handled = { answered: false, notify: null };
+          let noteType = 'client-upload';
+          if (!silent) {
+            try {
+              // A document uploaded since they asked goes when they next write.
+              // While the PAN is being asked for, "Hi" still opens the menu.
+              let waitingClient: any = null;
+              if (typed && !checkClient && !panState.pending && !panState.locked) {
+                const { data: waiting } = await supabase.from('client_document_requests').select('client_id')
+                  .eq('wa_number', from).eq('status', 'ready').order('created_at');
+                waitingClient = active.find(x => canReceiveFiles(x, from) && waiting?.some((w: any) => w.client_id === x.id)) ?? null;
+              }
+              if (checkClient || waitingClient || reply?.kind === 'want') noteType = 'client-document';
+
+              if (checkClient) {
+                handled = await handlePanAnswer(from, checkClient, panState.pending, String(text));
+              } else if (waitingClient) {
+                handled = await handleWant(from, waitingClient, { kind: 'ready' });
+                // "Yes please" needs nobody; anything longer may be a question too.
+                if (plan?.notify && plainWords(plan.notify).split(' ').length > 2) handled.notify ??= plan.notify;
+              } else if (reply?.kind === 'want') {
+                handled = await handleWant(from, cl, reply.want);
+              } else if (reply) {
+                handled = { answered: await waSendReply(from, cl?.id ?? null, reply), notify: plan?.notify ?? null };
+              }
+            } catch (e) {
+              console.log('WhatsApp reply failed:', e);
+            }
+          }
+          // Staff hear of it when they are needed, and whenever the client got no answer.
+          const unanswered = plan?.notify ?? (checkClient ? 'Answered the PAN check, but could not be sent a reply.' : String(text));
+          const note = isStop ? String(text) : handled.notify ?? (handled.answered ? null : unanswered);
+          if (note === null) continue; // Only moving through the menu.
+
+          const who = cl?.name || `+${from}`;
+          const recipients = cl ? await uploadRecipients(cl.name) : (await supabase.from('users').select('id')
+            .in('role', ['admin', 'partner', 'director', 'Admin', 'Partner', 'Director']).eq('status', 'Active')).data?.map((u: any) => u.id) || [];
+          for (const userId of recipients) {
+            await notifyUser(userId, noteType, `WhatsApp from ${who}`, note.slice(0, 200));
+          }
+        }
+      }
+    }
+    if (changed) await broadcastChange('client-uploads');
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error handling WhatsApp webhook events:', error);
+    return c.json({ success: false, error: 'Failed to handle WhatsApp events' }, 500);
   }
 });
 

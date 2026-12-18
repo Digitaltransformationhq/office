@@ -23,6 +23,7 @@ export function EditUserModal({ user, onClose, onSuccess }: EditUserModalProps) 
     role: user.role || 'team-member',
     status: user.status || 'Active',
   });
+  const [newPassword, setNewPassword] = useState('');
 
   const handleChange = (field: string, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -41,9 +42,14 @@ export function EditUserModal({ user, onClose, onSuccess }: EditUserModalProps) 
       return;
     }
 
+    if (newPassword && newPassword.length < 8) {
+      showError('The new password must be at least 8 characters');
+      return;
+    }
+
     setLoading(true);
     try {
-      const response = await usersAPI.update(user.id, formData);
+      const response = await usersAPI.update(user.id, newPassword ? { ...formData, password: newPassword } : formData);
       if (response.success) {
         showSuccess('User updated successfully!');
         onSuccess();
@@ -104,6 +110,10 @@ export function EditUserModal({ user, onClose, onSuccess }: EditUserModalProps) 
                 <option value="Active">Active</option>
                 <option value="Inactive">Inactive</option>
               </SelectField>
+            </Field>
+
+            <Field label="New password" hint="Only if they forgot theirs; otherwise leave it empty. It signs them out everywhere.">
+              <input className={inputCls} type="text" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="At least 8 characters" autoComplete="off" spellCheck={false} />
             </Field>
           </div>
 

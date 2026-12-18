@@ -44,6 +44,8 @@ export type ChangeTopic =
   | 'dsc-register'
   // Files sent by clients through their upload link.
   | 'client-uploads'
+  // The Document Vault and what clients have asked for.
+  | 'client-documents'
   // The client discussion log.
   | 'discussions';
 

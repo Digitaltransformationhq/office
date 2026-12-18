@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Copy, Link2, Loader2, MessageCircle, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Link2, Loader2, MessageCircle, Search, Send, X } from 'lucide-react';
 import {
-  clientUploadsAPI, type ClientUploadFile, type ClientUploadPeriod, type ClientUploadLinkRow,
+  clientUploadsAPI, whatsappAPI, type ClientUploadFile, type ClientUploadPeriod, type ClientUploadLinkRow,
+  type WhatsAppMessage,
 } from '../services/api';
 import { useLiveData } from '../hooks/useLiveData';
 import { useToast } from './Toast';
@@ -404,6 +405,8 @@ function UploadLinks() {
   const { showError, showSuccess } = useToast();
   const [rows, setRows] = useState<ClientUploadLinkRow[]>([]);
   const [canManage, setCanManage] = useState(false);
+  const [whatsappReady, setWhatsappReady] = useState(false);
+  const [historyFor, setHistoryFor] = useState<ClientUploadLinkRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'' | 'with' | 'without'>('');
@@ -415,6 +418,7 @@ function UploadLinks() {
     if (result.success && result.data) {
       setRows(sortByText(result.data.clients, c => c.name));
       setCanManage(result.data.canManage);
+      setWhatsappReady(Boolean(result.data.whatsappReady));
     } else if (!silent) {
       showError(result.error || 'Could not load upload links.');
     }
@@ -463,6 +467,43 @@ function UploadLinks() {
     }
   };
 
+  /** Record the client's consent (asking for the number if needed), or withdraw it. */
+  const toggleWhatsApp = async (row: ClientUploadLinkRow) => {
+    const wa = row.whatsapp;
+    if (wa?.optIn) {
+      if (!window.confirm(`Stop WhatsApp messages to ${row.name}? No reminders or links will be sent until it is turned on again.`)) return;
+      setBusyId(row.id);
+      const result = await whatsappAPI.updateClient(row.id, { optIn: false });
+      setBusyId(null);
+      if (!result.success) { showError(result.error || 'Could not save.'); return; }
+      showSuccess(`WhatsApp turned off for ${row.name}.`);
+      load({ silent: true });
+      return;
+    }
+    const entered = window.prompt(
+      `WhatsApp number for ${row.name} (10-digit mobile):`,
+      wa?.number ? wa.number.replace(/^91/, '') : '',
+    );
+    if (entered === null) return;
+    if (!window.confirm(`Has ${row.name} agreed to receive WhatsApp messages from the office (upload links and monthly reminders)?`)) return;
+    setBusyId(row.id);
+    const result = await whatsappAPI.updateClient(row.id, { optIn: true, number: entered });
+    setBusyId(null);
+    if (!result.success) { showError(result.error || 'Could not save.'); return; }
+    showSuccess(`WhatsApp turned on for ${row.name}.`);
+    load({ silent: true });
+  };
+
+  const sendOnWhatsApp = async (row: ClientUploadLinkRow) => {
+    if (!window.confirm(`Send ${row.name} their upload link on WhatsApp (+${row.whatsapp.number})?`)) return;
+    setBusyId(row.id);
+    const result = await whatsappAPI.sendUploadLink(row.id);
+    setBusyId(null);
+    if (!result.success) { showError(result.error || 'The message was not sent.'); load({ silent: true }); return; }
+    showSuccess(`Upload link sent to ${row.name} on WhatsApp.`);
+    load({ silent: true });
+  };
+
   const whatsappText = (token: string) => encodeURIComponent(
     `Dear Client, please use this secure link to send us your sales and purchase invoices and other documents. `
     + `You can upload any time during the month, from your phone or computer:\n${uploadLinkUrl(token)}\n\n- KAPS & Co.`,
@@ -507,6 +548,7 @@ function UploadLinks() {
                       : !row.link.active ? 'Link switched off'
                         : row.link.lastUsedAt ? `Last upload ${formatUploadedAt(row.link.lastUsedAt)}` : 'Link created, nothing uploaded yet'}
                   </p>
+                  <WhatsAppLine row={row} onHistory={() => setHistoryFor(row)} />
                 </div>
                 {busyId === row.id && <Loader2 size={16} className="animate-spin text-muted-foreground" />}
                 {!row.link ? (
@@ -516,11 +558,23 @@ function UploadLinks() {
                     {row.link.active && (
                       <>
                         <ActionButton onClick={() => copy(row.link!.token, row.name)}><Copy size={14} /> Copy link</ActionButton>
+                        {whatsappReady && row.whatsapp?.optIn && row.whatsapp.number ? (
+                          <button type="button" onClick={() => sendOnWhatsApp(row)} disabled={busyId === row.id}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+                            <Send size={14} /> Send on WhatsApp
+                          </button>
+                        ) : (
                         <a href={`https://wa.me/?text=${whatsappText(row.link.token)}`} target="_blank" rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100">
                           <MessageCircle size={14} /> WhatsApp
                         </a>
+                        )}
                       </>
+                    )}
+                    {row.whatsapp && (
+                      <ActionButton onClick={() => toggleWhatsApp(row)} disabled={busyId === row.id}>
+                        {row.whatsapp.optIn ? 'WhatsApp off' : 'WhatsApp on'}
+                      </ActionButton>
                     )}
                     {canManage && (
                       <>
@@ -542,6 +596,81 @@ function UploadLinks() {
           )}
         </div>
       )}
+      {historyFor && <WhatsAppHistory row={historyFor} onClose={() => setHistoryFor(null)} />}
+    </div>
+  );
+}
+
+const WA_STATUS_LABEL: Record<string, string> = {
+  queued: 'sending', sent: 'sent', delivered: 'delivered', read: 'read', failed: 'not delivered', received: 'received',
+};
+
+/** One line under the client's name: consent, and the last WhatsApp message. */
+function WhatsAppLine({ row, onHistory }: { row: ClientUploadLinkRow; onHistory: () => void }) {
+  const wa = row.whatsapp;
+  if (!wa) return null;
+  const last = wa.last;
+  const text = !wa.optIn
+    ? (wa.optedOutAt ? `WhatsApp: client replied STOP on ${formatUploadedAt(wa.optedOutAt)}` : null)
+    : !last ? `WhatsApp on (+${wa.number}), nothing sent yet`
+      : last.direction === 'in' ? `WhatsApp: client replied ${formatUploadedAt(last.at)}`
+        : `WhatsApp: ${last.template || 'message'} ${WA_STATUS_LABEL[last.status] || last.status}, ${formatUploadedAt(last.at)}`;
+  if (!text && !last) return null;
+  return (
+    <p className={`text-xs ${last?.status === 'failed' ? 'text-red-600' : 'text-emerald-700'}`}>
+      {text || 'WhatsApp off'}
+      {last?.status === 'failed' && last.error ? ` (${last.error})` : ''}
+      {last && (
+        <button type="button" onClick={onHistory} className="ml-2 underline underline-offset-2 hover:no-underline">History</button>
+      )}
+    </p>
+  );
+}
+
+function WhatsAppHistory({ row, onClose }: { row: ClientUploadLinkRow; onClose: () => void }) {
+  const [messages, setMessages] = useState<WhatsAppMessage[] | null>(null);
+  const [error, setError] = useState('');
+
+  const load = async () => {
+    const result = await whatsappAPI.getMessages(row.id);
+    if (result.success && result.data) setMessages(result.data);
+    else setError(result.error || 'Could not load messages.');
+  };
+  useEffect(() => { load(); }, [row.id]);
+  useLiveData(['client-uploads'], load);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl bg-white shadow-xl" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-[#F1F4F8] px-5 py-3">
+          <div>
+            <p className="text-sm font-semibold" style={{ color: NAVY }}>WhatsApp: {row.name}</p>
+            {row.whatsapp?.optIn && (
+              <p className="text-xs text-muted-foreground">
+                +{row.whatsapp.number}
+                {row.whatsapp.optInByName ? ` · consent recorded by ${row.whatsapp.optInByName}` : ''}
+                {row.whatsapp.optInAt ? ` on ${formatUploadedAt(row.whatsapp.optInAt)}` : ''}
+              </p>
+            )}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-1 hover:bg-[#F4F6F9]"><X size={18} /></button>
+        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          {error ? <p className="text-sm text-red-600">{error}</p>
+            : !messages ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 size={16} className="animate-spin" /> Loading…</p>
+              : messages.length === 0 ? <p className="text-sm text-muted-foreground">No messages yet.</p>
+                : messages.map(m => (
+                  <div key={m.id} className={`max-w-[90%] rounded-xl px-3 py-2 text-sm ${m.direction === 'in' ? 'bg-[#F4F6F9]' : 'ml-auto bg-emerald-50'}`}>
+                    <p className="whitespace-pre-wrap break-words">{m.body}</p>
+                    <p className={`mt-1 text-[0.7rem] ${m.status === 'failed' ? 'text-red-600' : 'text-muted-foreground'}`}>
+                      {formatUploadedAt(m.createdAt)}
+                      {m.direction === 'out' ? ` · ${m.sentByName || 'Automatic'} · ${WA_STATUS_LABEL[m.status] || m.status}` : ' · from client'}
+                      {m.error ? ` · ${m.error}` : ''}
+                    </p>
+                  </div>
+                ))}
+        </div>
+      </div>
     </div>
   );
 }

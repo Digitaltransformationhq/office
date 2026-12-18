@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { projectId, publicAnonKey } from '/utils/supabase/info';
+import { sessionHeaders } from '../utils/session';
 
 /*
  * Native push for the mobile app.
@@ -23,7 +24,7 @@ async function saveToken(token: string) {
   try {
     await fetch(`${BASE}/push/register-native`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publicAnonKey}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publicAnonKey}`, ...sessionHeaders() },
       body: JSON.stringify({ userId: currentUserId, token, platform: Capacitor.getPlatform() }),
     });
   } catch (e) {

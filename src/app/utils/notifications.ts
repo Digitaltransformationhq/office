@@ -19,6 +19,7 @@ const VIEW_BY_TYPE: Record<string, string> = {
   announcement: 'announcements',
   'client-approval': 'approvals',
   'client-upload': 'client-uploads',
+  'client-document': 'document-vault',
 };
 
 /** The view a notification opens, or null for an unrecognized type. */

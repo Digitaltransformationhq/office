@@ -6,6 +6,8 @@ import { normalizeRole } from '../utils/roles';
 interface LoginProps {
   onLogin: (user: { id: string; name: string; email: string; role: string }) => void;
   onForgotPassword: () => void;
+  /** Why they are being asked to sign in, when it was not their doing. */
+  notice?: string;
 }
 
 /* KAPS & Co. brand palette (mirrored from the marketing site) */
@@ -93,7 +95,7 @@ function getPosition(timeoutMs = 4000): Promise<{ latitude: number; longitude: n
   });
 }
 
-export function Login({ onLogin, onForgotPassword }: LoginProps) {
+export function Login({ onLogin, onForgotPassword, notice }: LoginProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -276,6 +278,12 @@ export function Login({ onLogin, onForgotPassword }: LoginProps) {
                 </button>
               </div>
             </div>
+
+            {notice && !error && (
+              <p role="status" className="rounded-lg border border-[#E7EDF4] px-3.5 py-2.5 text-sm" style={{ backgroundColor: 'rgba(27,54,93,0.05)', color: NAVY }}>
+                {notice}
+              </p>
+            )}
 
             {error && (
               <div
