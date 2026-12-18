@@ -4,10 +4,9 @@ import { gstAPI, type GstFiling, type GstRegistration } from '../services/api';
 import { useToast } from './Toast';
 import { useLiveData } from '../hooks/useLiveData';
 import { GSTFilingModal } from './GSTFilingModal';
-import { GSTExcelImportModal } from './GSTExcelImportModal';
 import { GSTAnnualView, type GstAnnualSummary } from './GSTAnnualView';
 import { GSTMonthlyMobile } from './GSTMonthlyMobile';
-import { Search, AlertTriangle, CheckCircle2, Clock, ChevronDown, Upload, Download, Filter, X } from 'lucide-react';
+import { Search, AlertTriangle, CheckCircle2, Clock, ChevronDown, Download, Filter, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { sameName, sortByText, uniqueNames } from '../utils/sorting';
 import { exportGstMonthlyToExcel } from '../utils/exportGst';
@@ -73,7 +72,6 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
   /** A month picked by clicking its heading: the cards then count that month only. */
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   useEffect(() => { setSelectedMonth(null); setCellFilters({}); }, [financialYear]);
-  const [importingExcel, setImportingExcel] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   const [editing, setEditing] = useState<{
@@ -390,15 +388,6 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start">
-          <button
-            type="button"
-            onClick={() => setImportingExcel(true)}
-            disabled={tab !== 'monthly' && annualLoading}
-            className="flex items-center gap-2 rounded-full border border-[#CBD8E6] bg-white px-4 py-2 text-sm font-medium transition hover:bg-[#F4F7FB] disabled:opacity-50"
-            style={{ color: NAVY }}
-          >
-            <Upload size={15} /> {tab === 'monthly' ? 'Update from Excel' : 'Upload Excel'}
-          </button>
           {tab === 'monthly' && (
             <button
               type="button"
@@ -815,16 +804,6 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
           currentUser={currentUser}
           onClose={() => setEditing(null)}
           onSaved={applySaved}
-        />
-      )}
-      {importingExcel && (
-        <GSTExcelImportModal
-          mode={tab === 'monthly' ? 'monthly' : 'annual'}
-          financialYear={tab === 'monthly' ? financialYear : annualYear}
-          registrations={tab === 'monthly' ? registrations : annual.registrations}
-          currentUser={currentUser}
-          onClose={() => setImportingExcel(false)}
-          onImported={() => (tab === 'monthly' ? load : loadAnnual)({ silent: true })}
         />
       )}
     </div>
