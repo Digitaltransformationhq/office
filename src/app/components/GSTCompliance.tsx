@@ -7,13 +7,15 @@ import { GSTFilingModal } from './GSTFilingModal';
 import { GSTExcelImportModal } from './GSTExcelImportModal';
 import { GSTAnnualView, type GstAnnualSummary } from './GSTAnnualView';
 import { GSTMonthlyMobile } from './GSTMonthlyMobile';
-import { Search, AlertTriangle, CheckCircle2, Clock, ChevronDown, Upload, Download } from 'lucide-react';
+import { Search, AlertTriangle, CheckCircle2, Clock, ChevronDown, Upload, Download, Filter, X } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { sameName, sortByText, uniqueNames } from '../utils/sorting';
 import { exportGstMonthlyToExcel } from '../utils/exportGst';
 import {
   STATUS_META, EMPTY_STATUS, financialYearOf, fyMonths, dueDateFor, isOverdue,
   returnsFor, shortDate, today, type AnnualReturnType, type GstPeriod,
 } from '../utils/gst';
+import type { GstFilingStatus } from '../services/api';
 
 const NAVY = '#1b365d';
 
@@ -58,9 +60,19 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState('');
-  const [person, setPerson] = useState('all');
-  const [frequency, setFrequency] = useState('all');
+  /*
+   * Column filters, as in Excel: each heading has its own tick-list. null means
+   * "everything" (no filter on that column). Staff values are lower-cased so the
+   * spellings of one name match, and '' stands for an unassigned row.
+   */
+  const [staffFilter, setStaffFilter] = useState<Set<string> | null>(null);
+  const [freqFilter, setFreqFilter] = useState<Set<string> | null>(null);
   const [onlyOpen, setOnlyOpen] = useState(false);
+  /** Per return column, keyed `${periodKey}|${returnType}`, the cell kinds kept. */
+  const [cellFilters, setCellFilters] = useState<Record<string, Set<CellKind>>>({});
+  /** A month picked by clicking its heading: the cards then count that month only. */
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  useEffect(() => { setSelectedMonth(null); setCellFilters({}); }, [financialYear]);
   const [importingExcel, setImportingExcel] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -201,32 +213,91 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
     return n;
   };
 
-  // A–Z by client. The register is read by looking a client up in it, and the
-  // spreadsheet it replaced was in the order rows happened to be typed.
-  const filtered = useMemo(() => {
+  /** What a cell holds, in the terms its column filter offers. */
+  const cellKind = (r: GstRegistration, m: GstPeriod, rt: ReturnType_): CellKind => {
+    if (!returnsFor(r.filingFrequency).includes(rt)) return 'none';
+    const filing = cellFor(r.id, rt, m.key);
+    const status = filing?.status || EMPTY_STATUS;
+    if (status !== EMPTY_STATUS) return status;
+    if (isOverdue(status, filing?.dueDate ?? dueDateFor(r.filingFrequency, m, rt))) return 'overdue';
+    return isObligation(r, m, rt) ? 'due' : 'future';
+  };
+
+  const monthByKey = useMemo(() => new Map(months.map(m => [m.key, m])), [months]);
+
+  // The registrations this tab is about, before any filter.
+  const base = useMemo(() => registrations.filter(r =>
+    r.status !== 'Cancelled'
+    && r.selectedServices.includes('gstFees') && !r.discontinuedServices.includes('gstFees')),
+  [registrations]);
+  // Composition registrations are listed here too, so this list matches the
+  // office's client sheet. They owe no GSTR-1 / 3B (returnsFor gives none), so
+  // they add nothing to the due or overdue counts; GSTR-4 stays on the
+  // Composition tab.
+
+  /**
+   * Whether a row passes every filter, optionally ignoring one column's — that
+   * is how a filter's own list is counted, so its options do not vanish as soon
+   * as one is unticked (Excel does the same).
+   */
+  const passes = (r: GstRegistration, except?: string) => {
     const q = search.trim().toLowerCase();
-    return sortByText(registrations.filter(r => {
-      if (r.status === 'Cancelled') return false;
-      if (!r.selectedServices.includes('gstFees') || r.discontinuedServices.includes('gstFees')) return false;
-      // Composition registrations are listed here too, so this list matches the
-      // office's client sheet. They owe no GSTR-1 / 3B (returnsFor gives none),
-      // so they add nothing to the due or overdue counts; GSTR-4 stays on the
-      // Composition tab.
-      if (person !== 'all' && !sameName(r.responsiblePersonName, person)) return false;
-      if (frequency !== 'all' && r.filingFrequency !== frequency) return false;
+    if (except !== 'staff' && staffFilter && !staffFilter.has((r.responsiblePersonName || '').trim().toLowerCase())) return false;
+    if (except !== 'freq' && freqFilter && !freqFilter.has(r.filingFrequency)) return false;
+    if (except !== 'client') {
       if (q && ![r.clientName, r.gstin, r.codeNo, r.pan, r.tradeName]
         .some(v => (v || '').toLowerCase().includes(q))) return false;
       if (onlyOpen && openCount(r) === 0) return false;
-      return true;
-    }), r => r.clientName);
-  }, [registrations, search, person, frequency, onlyOpen, months, filingMap]);
+    }
+    for (const [key, kinds] of Object.entries(cellFilters)) {
+      if (key === except) continue;
+      const [periodKey, rt] = key.split('|') as [string, ReturnType_];
+      const m = monthByKey.get(periodKey);
+      if (m && !kinds.has(cellKind(r, m, rt))) return false;
+    }
+    return true;
+  };
 
+  // A–Z by client. The register is read by looking a client up in it, and the
+  // spreadsheet it replaced was in the order rows happened to be typed.
+  const filtered = useMemo(
+    () => sortByText(base.filter(r => passes(r)), r => r.clientName),
+    [base, search, staffFilter, freqFilter, onlyOpen, cellFilters, months, filingMap],
+  );
+
+  const filterCount = (selectedMonth ? 1 : 0) + (staffFilter ? 1 : 0) + (freqFilter ? 1 : 0) + (search.trim() ? 1 : 0)
+    + (onlyOpen ? 1 : 0) + Object.keys(cellFilters).length;
+  const clearFilters = () => {
+    setSelectedMonth(null); setSearch(''); setStaffFilter(null); setFreqFilter(null); setOnlyOpen(false); setCellFilters({});
+  };
+
+  /** Options for a column's tick-list, counted over the rows its other filters leave. */
+  const optionsFor = (column: string, valueOf: (r: GstRegistration) => string, labelOf: (v: string) => string, order?: string[]) => {
+    const counts = new Map<string, number>();
+    for (const r of base) if (passes(r, column)) counts.set(valueOf(r), (counts.get(valueOf(r)) || 0) + 1);
+    // Values the filter already names stay listed even when no row has them now.
+    const keys = [...counts.keys()];
+    const sorted = order ? order.filter(k => counts.has(k)) : [...keys].sort((a, b) => (a ? b ? a.localeCompare(b) : -1 : 1));
+    return sorted.map(v => ({ value: v, label: labelOf(v), count: counts.get(v) || 0 }));
+  };
+
+  /*
+   * The cards count what the grid is showing. With a return column filtered
+   * (say Dec 26 · 3B, past due) they count only those columns' cells that pass
+   * their filter; otherwise every month of the rows left.
+   */
   const summary = useMemo(() => {
     let due = 0, filed = 0, overdue = 0;
+    const anyColumn = Object.keys(cellFilters).length > 0;
     for (const r of filtered) {
       for (const rt of returnsFor(r.filingFrequency)) {
         for (const m of months) {
+          if (selectedMonth && m.key !== selectedMonth) continue;
           if (!isObligation(r, m, rt)) continue;
+          const kinds = cellFilters[`${m.key}|${rt}`];
+          // A month picked: all its returns, less any its own column filters drop.
+          // No month: only the filtered columns, when any are filtered.
+          if (kinds ? !kinds.has(cellKind(r, m, rt)) : anyColumn && !selectedMonth) continue;
           due++;
           const cell = cellFor(r.id, rt, m.key);
           const status = cell?.status || EMPTY_STATUS;
@@ -236,7 +307,8 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
       }
     }
     return { due, filed, overdue, pending: due - filed };
-  }, [filtered, months, filingMap]);
+  }, [filtered, months, filingMap, cellFilters, selectedMonth]);
+  const selectedLabel = months.find(m => m.key === selectedMonth)?.shortLabel;
 
   /**
    * Put a saved row back into whichever list it came from.
@@ -327,6 +399,18 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
           >
             <Upload size={15} /> {tab === 'monthly' ? 'Update from Excel' : 'Upload Excel'}
           </button>
+          {tab === 'monthly' && (
+            <button
+              type="button"
+              onClick={exportMonthly}
+              disabled={filtered.length === 0 || exporting}
+              className="hidden items-center gap-2 rounded-full border border-[#CBD8E6] bg-white px-4 py-2 text-sm font-medium transition hover:bg-[#F4F7FB] disabled:cursor-not-allowed disabled:opacity-50 md:flex"
+              style={{ color: NAVY }}
+              title="Exports the rows the filters leave"
+            >
+              <Download size={15} /> {exporting ? 'Exporting…' : 'Export Excel'}
+            </button>
+          )}
           <SelectShell className="font-medium">
             <select
               value={tab === 'monthly' ? financialYear : annualYear}
@@ -363,7 +447,7 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
       {tab === 'monthly' ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="Registrations" value={filtered.length} tone="neutral" />
-          <Stat label="Returns due to date" value={summary.due} tone="neutral" icon={Clock} />
+          <Stat label={selectedLabel ? `Returns due · ${selectedLabel}` : 'Returns due to date'} value={summary.due} tone="neutral" icon={Clock} />
           <Stat label="Completed" value={summary.filed} tone="good" icon={CheckCircle2} />
           <Stat label="Past due date" value={summary.overdue} tone={summary.overdue ? 'bad' : 'neutral'} icon={AlertTriangle} />
         </div>
@@ -377,9 +461,10 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
       )}
 
       <section className="overflow-hidden rounded-xl border border-[#E7EDF4] bg-white">
-        {/* Filters. Monthly only — the annual list is short enough to read whole. */}
-        <div className={`flex-col gap-3 border-b border-[#E7EDF4] px-5 py-4 lg:flex-row lg:items-center lg:justify-between ${tab === 'monthly' ? 'flex' : 'hidden'}`}>
-          <div className="relative w-full min-w-0 lg:flex-1">
+        {/* Phone filters. On a wider screen the filters sit in the grid's own
+            headings, as in Excel; the phone view has no headings to hold them. */}
+        <div className={`flex-col gap-3 border-b border-[#E7EDF4] px-5 py-4 md:hidden ${tab === 'monthly' ? 'flex' : 'hidden'}`}>
+          <div className="relative w-full min-w-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               value={search}
@@ -388,29 +473,42 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
               className="w-full rounded-lg border border-[#E7EDF4] bg-white py-2 pl-9 pr-3 text-sm outline-none transition placeholder:text-muted-foreground/60 focus:border-[#1b365d] focus:ring-2 focus:ring-[#1b365d]/15"
             />
           </div>
-          <div className="grid shrink-0 grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
-            <Select value={person} onChange={setPerson} label="Everyone">
-              {people.map(p => <option key={p} value={p}>{p}</option>)}
+          <div className="grid grid-cols-2 items-center gap-2">
+            <Select
+              value={staffFilter?.size === 1 ? [...staffFilter][0] : 'all'}
+              onChange={v => setStaffFilter(v === 'all' ? null : new Set([v]))}
+              label="Everyone"
+            >
+              {people.map(p => <option key={p} value={p.trim().toLowerCase()}>{p}</option>)}
             </Select>
-            <Select value={frequency} onChange={setFrequency} label="All frequencies">
-              {['Monthly', 'Quarterly', 'Composition', 'Annual', 'Irregular', 'Not Applicable']
-                .map(f => <option key={f} value={f}>{f}</option>)}
+            <Select
+              value={freqFilter?.size === 1 ? [...freqFilter][0] : 'all'}
+              onChange={v => setFreqFilter(v === 'all' ? null : new Set([v]))}
+              label="All frequencies"
+            >
+              {FREQUENCIES.map(f => <option key={f} value={f}>{f}</option>)}
             </Select>
-            <label className="col-span-2 flex cursor-pointer items-center gap-2 rounded-lg border border-[#E7EDF4] px-3 py-2 text-sm sm:col-span-1">
+            <label className="col-span-2 flex cursor-pointer items-center gap-2 rounded-lg border border-[#E7EDF4] px-3 py-2 text-sm">
               <input type="checkbox" checked={onlyOpen} onChange={e => setOnlyOpen(e.target.checked)} className="accent-[#1b365d]" />
               <span style={{ color: NAVY }}>Outstanding only</span>
             </label>
-            <button
-              type="button"
-              onClick={exportMonthly}
-              disabled={filtered.length === 0 || exporting}
-              className="col-span-2 inline-flex items-center justify-center gap-2 rounded-lg border border-[#CBD8E6] bg-white px-3 py-2 text-sm font-medium transition hover:bg-[#F4F7FB] disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-1"
-              style={{ color: NAVY }}
-            >
-              <Download size={15} /> {exporting ? 'Exporting…' : 'Export Excel'}
-            </button>
           </div>
         </div>
+
+        {tab === 'monthly' && filterCount > 0 && (
+          <div className="hidden items-center gap-3 border-b border-[#E7EDF4] bg-[#F7FAFF] px-5 py-2 text-xs md:flex" style={{ color: NAVY }}>
+            <Filter size={13} />
+            <span>
+              Showing {filtered.length} of {base.length} registrations · {filterCount} filter{filterCount > 1 ? 's' : ''} on
+              {selectedLabel
+                ? ` · cards show ${selectedLabel} only`
+                : Object.keys(cellFilters).length > 0 && ' · cards count the filtered return columns only'}
+            </span>
+            <button type="button" onClick={clearFilters} className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium hover:bg-white">
+              <X size={13} /> Clear all filters
+            </button>
+          </div>
+        )}
 
         {tab !== 'monthly' ? (
           annualLoading ? (
@@ -434,12 +532,10 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
           <div className="flex items-center justify-center py-20">
             <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#1b365d] border-t-transparent" />
           </div>
-        ) : filtered.length === 0 ? (
+        ) : base.length === 0 || (filtered.length === 0 && filterCount === 0) ? (
           <div className="px-5 py-20 text-center">
             <p className="text-sm text-muted-foreground">
-              {registrations.length === 0
-                ? 'No GST registrations yet. Import the spreadsheet — see docs/gst-compliance.md.'
-                : 'No registrations match these filters.'}
+              {'No GST registrations yet. Import the spreadsheet — see docs/gst-compliance.md.'}
             </p>
           </div>
         ) : (
@@ -482,7 +578,30 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
                     style={{ width: W_CLIENT, minWidth: W_CLIENT, height: 30 }}
                     rowSpan={2}
                   >
-                    Client
+                    <div className="flex items-center justify-between gap-2">
+                      Client
+                      <ColumnFilter title="Client" active={!!search.trim() || onlyOpen}>
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                          <input
+                            autoFocus
+                            value={search}
+                            onChange={e => setSearch(e.target.value)}
+                            placeholder="Client, GSTIN, PAN, code…"
+                            className="w-full rounded-md border border-[#E7EDF4] py-1.5 pl-8 pr-2 text-xs normal-case tracking-normal outline-none focus:border-[#1b365d]"
+                          />
+                        </div>
+                        <label className="mt-2 flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-xs hover:bg-[#F4F7FB]">
+                          <input type="checkbox" checked={onlyOpen} onChange={e => setOnlyOpen(e.target.checked)} className="accent-[#1b365d]" />
+                          Outstanding only
+                        </label>
+                        {(search.trim() || onlyOpen) && (
+                          <button type="button" onClick={() => { setSearch(''); setOnlyOpen(false); }} className="mt-1 w-full rounded-md px-1 py-1 text-left text-xs text-[#991B1B] hover:bg-[#FEF2F2]">
+                            Clear filter
+                          </button>
+                        )}
+                      </ColumnFilter>
+                    </div>
                   </th>
                   <th
                     className="sticky top-0 z-30 border-b border-[#E7EDF4] bg-[#F9FAFB] text-center text-[0.6rem] font-semibold uppercase tracking-[0.06em] text-muted-foreground"
@@ -490,43 +609,98 @@ export function GSTCompliance({ currentUser, onOpenClient }: GSTComplianceProps)
                     rowSpan={2}
                     title="Filing frequency"
                   >
-                    M/Q
+                    <div className="flex flex-col items-center">
+                      M/Q
+                      <ColumnFilter title="Filing frequency" active={!!freqFilter}>
+                        <CheckList
+                          options={optionsFor('freq', r => r.filingFrequency, v => v, FREQUENCIES)}
+                          selected={freqFilter}
+                          onChange={setFreqFilter}
+                        />
+                      </ColumnFilter>
+                    </div>
                   </th>
                   <th
                     className="sticky top-0 z-30 border-b border-r border-[#E7EDF4] bg-[#F9FAFB] px-2 text-left text-[0.6rem] font-semibold uppercase tracking-[0.06em] text-muted-foreground"
                     style={{ width: W_STAFF, minWidth: W_STAFF }}
                     rowSpan={2}
                   >
-                    Staff
+                    <div className="flex items-center justify-between gap-1">
+                      Staff
+                      <ColumnFilter title="Staff" active={!!staffFilter}>
+                        <CheckList
+                          searchable
+                          options={optionsFor(
+                            'staff',
+                            r => (r.responsiblePersonName || '').trim().toLowerCase(),
+                            v => v ? people.find(p => sameName(p, v)) || v : '(Unassigned)',
+                          )}
+                          selected={staffFilter}
+                          onChange={setStaffFilter}
+                        />
+                      </ColumnFilter>
+                    </div>
                   </th>
                   {months.map((m, i) => {
                     const isNow = m.key === currentMonthKey;
+                    const picked = m.key === selectedMonth;
                     return (
                       <th
                         key={m.key}
                         data-month={m.key}
                         colSpan={2}
-                        className={`sticky top-0 z-30 border-r border-[#E7EDF4] text-center text-[0.62rem] font-semibold uppercase tracking-[0.06em] ${isNow ? 'bg-[#1b365d] text-white' : i % 2 ? 'bg-[#F4F7FB]' : 'bg-[#F9FAFB]'}`}
-                        style={{ height: 30, color: isNow ? undefined : NAVY }}
+                        className={`sticky top-0 z-30 border-r border-[#E7EDF4] p-0 text-center text-[0.62rem] font-semibold uppercase tracking-[0.06em] ${picked ? 'bg-[#1b365d] text-white' : i % 2 ? 'bg-[#F4F7FB]' : 'bg-[#F9FAFB]'}`}
+                        style={{ height: 30, color: picked ? undefined : NAVY }}
                       >
-                        {m.shortLabel}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMonth(picked ? null : m.key)}
+                          aria-pressed={picked}
+                          title={picked ? 'Show the whole year in the cards' : `Show ${m.label} in the cards`}
+                          className={`h-full w-full uppercase transition ${picked ? '' : 'hover:bg-[#E7EDF4]'}`}
+                          style={{ height: 30, boxShadow: isNow && !picked ? `inset 0 -2px 0 ${NAVY}` : undefined }}
+                        >
+                          {m.shortLabel}
+                          {isNow && <span className={`ml-1 text-[0.5rem] font-medium normal-case ${picked ? 'text-white/70' : 'text-muted-foreground'}`}>now</span>}
+                        </button>
                       </th>
                     );
                   })}
                 </tr>
                 <tr>
-                  {months.map((m, i) => RETURN_TYPES.map((rt, j) => (
-                    <th
-                      key={`${m.key}-${rt}`}
-                      className={`sticky z-30 border-b border-[#E7EDF4] px-1 py-2 text-center align-middle text-[0.56rem] font-medium leading-none text-muted-foreground ${j === 1 ? 'border-r' : ''} ${i % 2 ? 'bg-[#F4F7FB]' : 'bg-[#F9FAFB]'}`}
-                      style={{ top: 30, width: 52, minWidth: 52, height: 30 }}
-                    >
-                      {rt === 'GSTR-1' ? 'R1' : '3B'}
-                    </th>
-                  )))}
+                  {months.map((m, i) => RETURN_TYPES.map((rt, j) => {
+                    const key = `${m.key}|${rt}`;
+                    return (
+                      <th
+                        key={key}
+                        className={`sticky z-30 border-b border-[#E7EDF4] px-1 py-1 text-center align-middle text-[0.56rem] font-medium leading-none text-muted-foreground ${j === 1 ? 'border-r' : ''} ${i % 2 ? 'bg-[#F4F7FB]' : 'bg-[#F9FAFB]'}`}
+                        style={{ top: 30, width: 52, minWidth: 52, height: 30 }}
+                      >
+                        <div className="flex items-center justify-center gap-0.5">
+                          {rt === 'GSTR-1' ? 'R1' : '3B'}
+                          <ColumnFilter title={`${rt} · ${m.label}`} active={!!cellFilters[key]}>
+                            <CheckList
+                              options={optionsFor(key, r => cellKind(r, m, rt), v => KIND_LABEL[v as CellKind], KIND_ORDER)}
+                              selected={cellFilters[key] ?? null}
+                              onChange={next => setCellFilters(({ [key]: _, ...rest }) =>
+                                next ? { ...rest, [key]: next as Set<CellKind> } : rest)}
+                            />
+                          </ColumnFilter>
+                        </div>
+                      </th>
+                    );
+                  }))}
                 </tr>
               </thead>
               <tbody>
+                {filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={3} className="sticky left-0 border-b border-[#E7EDF4] bg-white px-4 py-10 text-sm text-muted-foreground">
+                      No registrations match these filters.{' '}
+                      <button type="button" onClick={clearFilters} className="font-medium underline" style={{ color: NAVY }}>Clear all filters</button>
+                    </td>
+                  </tr>
+                )}
                 {filtered.map(r => {
                   const owed = returnsFor(r.filingFrequency);
                   const open = openCount(r);
@@ -771,5 +945,121 @@ function Select({ value, onChange, label, children }: {
         {children}
       </select>
     </SelectShell>
+  );
+}
+
+const FREQUENCIES = ['Monthly', 'Quarterly', 'Composition', 'Annual', 'Irregular', 'Not Applicable'];
+
+/** What a return cell can hold, as its column filter offers it. */
+type CellKind = GstFilingStatus | 'overdue' | 'due' | 'future' | 'none';
+
+const KIND_ORDER: CellKind[] = [
+  'Filed', 'overdue', 'due', 'Data Received', 'Challan Sent', 'OTP Awaited', 'Message Sent',
+  'Data Not Provided', 'Nil', 'future', 'Not Applicable', 'Discontinued', 'none',
+];
+
+const KIND_LABEL: Record<CellKind, string> = {
+  ...(Object.fromEntries(Object.entries(STATUS_META).map(([k, v]) => [k, v.label])) as Record<GstFilingStatus, string>),
+  overdue: 'Not filed, past due',
+  due: 'Nothing recorded',
+  future: 'Not yet due',
+  none: '(Not owed)',
+};
+
+/**
+ * The filter button in a column heading, and the panel it opens. Highlighted
+ * when the column is filtered, so a filtered column can be spotted across the
+ * grid — the same cue Excel gives.
+ */
+function ColumnFilter({ title, active, children }: { title: string; active: boolean; children: React.ReactNode }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Filter ${title}`}
+          title={active ? `${title} — filtered` : `Filter ${title}`}
+          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded transition ${
+            active ? 'bg-[#1b365d] text-white' : 'text-muted-foreground/60 hover:bg-[#E7EDF4] hover:text-[#1b365d]'
+          }`}
+        >
+          <Filter size={9} strokeWidth={2.5} fill={active ? 'currentColor' : 'none'} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-60 bg-white p-3 text-left font-normal normal-case tracking-normal text-foreground">
+        <p className="mb-2 text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{title}</p>
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * Excel's tick-list. Ticking everything clears the filter rather than storing
+ * a list of every value, so values that appear later are not hidden by it.
+ */
+function CheckList({ options, selected, onChange, searchable = false }: {
+  options: { value: string; label: string; count: number }[];
+  selected: Set<string> | null;
+  onChange: (next: Set<string> | null) => void;
+  searchable?: boolean;
+}) {
+  const [query, setQuery] = useState('');
+  // Values already ticked stay listed even if no row has them now.
+  const all = useMemo(() => {
+    const listed = new Set(options.map(o => o.value));
+    const extra = selected ? [...selected].filter(v => !listed.has(v)).map(v => ({ value: v, label: v || '(Blank)', count: 0 })) : [];
+    return [...options, ...extra];
+  }, [options, selected]);
+  const shown = query.trim()
+    ? all.filter(o => o.label.toLowerCase().includes(query.trim().toLowerCase()))
+    : all;
+  const isOn = (v: string) => !selected || selected.has(v);
+  const allOn = shown.every(o => isOn(o.value));
+
+  const commit = (next: Set<string>) =>
+    onChange(all.every(o => next.has(o.value)) ? null : next);
+  const toggle = (v: string) => {
+    const next = new Set(selected ?? all.map(o => o.value));
+    if (next.has(v)) next.delete(v); else next.add(v);
+    commit(next);
+  };
+  const toggleAll = () => {
+    const next = new Set(selected ?? all.map(o => o.value));
+    for (const o of shown) { if (allOn) next.delete(o.value); else next.add(o.value); }
+    commit(next);
+  };
+
+  return (
+    <div className="text-xs">
+      {searchable && (
+        <input
+          autoFocus
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          placeholder="Search…"
+          className="mb-2 w-full rounded-md border border-[#E7EDF4] px-2 py-1.5 text-xs outline-none focus:border-[#1b365d]"
+        />
+      )}
+      <label className="flex cursor-pointer items-center gap-2 border-b border-[#E7EDF4] px-1 pb-1.5 font-medium">
+        <input type="checkbox" checked={allOn} onChange={toggleAll} className="accent-[#1b365d]" />
+        (Select all)
+      </label>
+      <div className="max-h-56 overflow-y-auto py-1">
+        {shown.map(o => (
+          <label key={o.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-[#F4F7FB]">
+            <input type="checkbox" checked={isOn(o.value)} onChange={() => toggle(o.value)} className="accent-[#1b365d]" />
+            <span className="min-w-0 flex-1 truncate">{o.label}</span>
+            <span className="tabular-nums text-muted-foreground">{o.count}</span>
+          </label>
+        ))}
+        {shown.length === 0 && <p className="px-1 py-2 text-muted-foreground">Nothing matches.</p>}
+      </div>
+      {selected && (
+        <button type="button" onClick={() => onChange(null)} className="mt-1 w-full rounded-md px-1 py-1 text-left text-[#991B1B] hover:bg-[#FEF2F2]">
+          Clear filter
+        </button>
+      )}
+    </div>
   );
 }
